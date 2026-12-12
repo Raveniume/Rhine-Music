@@ -103,6 +103,7 @@ export class ArchiveScene {
   private ao: SSAOPass;
   private bokeh: BokehPass;
   private coverClarity?: CoverClarityPass;
+  private readonly outputPass = new OutputPass();
   private coverClarityState = new CoverClarityState();
   private gpuTiming?: GpuFrameTiming;
   private profiledPasses = new WeakSet<Pass>();
@@ -127,7 +128,7 @@ export class ArchiveScene {
   private coverPriority: number[] = [];
   private coverEligible = new Uint8Array(0);
   private restoreSlots: number[] = [];
-  private compactMatrix = new THREE.Matrix4();
+  private coverRequests: {slot: number; record: ArchiveRecord | undefined}[] = [];
   private model = new THREE.Group();
   private appearance = new CardAppearance();
   private decryption = new DecryptionController();
@@ -220,7 +221,9 @@ export class ArchiveScene {
     private readonly lightingLook: LightingLook = "baseline",
   ) {
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      // The composer already applies the selected AA before presentation.
+      // Avoid a second multisample resolve for the full-screen output quad.
+      antialias: !(musicLibrary && this.optimize),
       alpha: false,
       powerPreference: "high-performance",
     });
@@ -312,8 +315,10 @@ export class ArchiveScene {
     this.composer.addPass(this.bokeh);
     this.smaa.enabled = false;
     this.composer.addPass(this.smaa);
-    this.composer.addPass(new OutputPass());
+    this.composer.addPass(this.outputPass);
     if (musicLibrary && this.optimize) {
+      this.outputPass.material.depthTest = false;
+      this.outputPass.material.depthWrite = false;
       this.coverClarity = new CoverClarityPass(this.scene, this.camera, this.coverClarityState);
       this.coverClarity.depthSource = () => {
         if (this.ao.enabled && this.ao.normalRenderTarget.depthTexture)
@@ -1367,6 +1372,14 @@ export class ArchiveScene {
       this.quality,
       Boolean(this.coverClarity),
     );
+    if (this.coverClarity) {
+      // At 1:1 resolution tone-map straight into the presentation buffer.
+      // Scaled views still resample the tone-mapped image before printing covers.
+      const canvas = this.renderer.domElement;
+      const direct = canvas.width === dimensions.width && canvas.height === dimensions.height;
+      this.outputPass.enabled = !direct;
+      this.coverClarity.directOutput = direct ? this.outputPass : undefined;
+    }
     if (!(this.ao instanceof BudgetSSAOPass)) this.ao.setSize(
       Math.max(1, Math.floor(dimensions.width * this.quality.aoResolution)),
       Math.max(1, Math.floor(dimensions.height * this.quality.aoResolution)),
@@ -1527,10 +1540,7 @@ export class ArchiveScene {
       this.coverSlots.length = 0;
       for (const slot of budget.visibleSlots) if (this.coverEligible[slot]) this.coverSlots.push(slot);
       this.covers.setVisibleSlots(this.coverSlots);
-      for (let i = 0; i < this.coverSlots.length; i++) {
-        this.compactMatrix.fromArray(budget.pool, this.coverSlots[i] * 16);
-        this.covers.array.setMatrixAt(i, this.compactMatrix);
-      }
+      budget.copySlots(this.covers.array.instanceMatrix.array as Float32Array, this.coverSlots);
       this.covers.array.instanceMatrix.clearUpdateRanges();
       if (this.coverSlots.length) {
         this.covers.array.instanceMatrix.addUpdateRange(0, this.coverSlots.length * 16);
@@ -1538,8 +1548,14 @@ export class ArchiveScene {
       }
       this.coverPriority.length = 0;
       for (const slot of budget.prioritySlots) if (this.coverEligible[slot]) this.coverPriority.push(slot);
-      const requests = this.coverPriority
-        .map((slot) => ({ slot, record: records[fileAtCell(this.cells[slot])] }));
+      const requests = this.coverRequests;
+      for (let i = 0; i < this.coverPriority.length; i++) {
+        const slot = this.coverPriority[i];
+        const request = requests[i] ??= { slot, record: undefined };
+        request.slot = slot;
+        request.record = records[fileAtCell(this.cells[slot])];
+      }
+      requests.length = this.coverPriority.length;
       const now = performance.now();
       const work = this.coverWork.plan(now, this.dragging);
       if (work.phase !== "burst" && now >= this.coverPrefetchAt) {
@@ -1559,6 +1575,12 @@ export class ArchiveScene {
   private updateBudgetShadows() {
     const budget = this.instanceBudget;
     if (!budget?.enabled || !this.renderer.shadowMap.enabled) return;
+    if (this.light.shadow.needsUpdate) this.shadowBudget.invalidate();
+    const moving = this.musicRenderTransitioning, activeHz = this.rapidSwitch.active ? 12 : 30;
+    if (moving && this.shadowBudget.skipMotionFrame(this.last, activeHz)) {
+      this.renderer.shadowMap.needsUpdate = false;
+      return;
+    }
     const state = this.shadowState;
     state.length = 0;
     // Encode topology and world-space basis displacement as well as translation.
@@ -1574,12 +1596,12 @@ export class ArchiveScene {
     }
     state.push(...this.light.matrixWorld.elements, ...this.light.target.matrixWorld.elements,
       ...this.light.shadow.camera.projectionMatrix.elements, this.light.shadow.mapSize.x, this.light.shadow.mapSize.y);
-    if (this.light.shadow.needsUpdate) this.shadowBudget.invalidate();
     const camera = this.light.shadow.camera;
     const texel = Math.min((camera.right - camera.left) / this.light.shadow.mapSize.x,
       (camera.top - camera.bottom) / this.light.shadow.mapSize.y);
     this.renderer.shadowMap.needsUpdate = this.shadowBudget.shouldUpdate(state,
-      this.musicRenderTransitioning, Math.min(0.025, texel), this.last,this.rapidSwitch.active?12:30);
+      moving, Math.min(0.025, texel), this.last, activeHz);
+    if (this.renderer.shadowMap.needsUpdate) budget.prepareShadows();
   }
 
   resetMotionClock(time: number) { this.last = time; }
@@ -2461,7 +2483,7 @@ export class ArchiveScene {
     this.outgoing = [];
     this.instanceBudget = undefined; this.arrayPicking = undefined; this.shadowArray = undefined;
     this.instances = []; this.coverSlots = []; this.coverPriority = [];
-    this.shadowState = []; this.coverEligible = new Uint8Array(0);
+    this.shadowState = []; this.coverRequests = []; this.coverEligible = new Uint8Array(0);
     this.renderer.dispose();
     this.gpuTiming?.dispose();
     this.renderer.forceContextLoss();

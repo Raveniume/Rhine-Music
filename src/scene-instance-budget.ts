@@ -88,17 +88,23 @@ export class SceneInstanceBudget {
         Math.abs(this.depths[a] - focus) - Math.abs(this.depths[b] - focus),
     );
     this.compact(this.visibleMatrices, this.visibleSlots);
+  }
+  prepareShadows() {
     this.compact(this.shadowMatrices, this.shadowSlots);
+  }
+  copySlots(output: Float32Array, slots: readonly number[]) {
+    // Each card is a 4x4 matrix. Avoid allocating a subarray per card per pass.
+    for (let i = 0; i < slots.length; i++) {
+      const source = slots[i] * 16, target = i * 16;
+      for (let j = 0; j < 16; j++) output[target + j] = this.pool[source + j];
+    }
   }
   private compact(
     attribute: InstancedBufferAttribute,
     slots: number[],
   ) {
     const output = attribute.array as Float32Array;
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      output.set(this.pool.subarray(slot * 16, slot * 16 + 16), i * 16);
-    }
+    this.copySlots(output, slots);
     attribute.clearUpdateRanges();
     if (slots.length) {
       attribute.addUpdateRange(0, slots.length * 16);

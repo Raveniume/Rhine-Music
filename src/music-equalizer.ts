@@ -1,14 +1,25 @@
 export const eqFrequencies = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const eqPresets = [
   { name: '平直', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-  { name: '清晰人声', gains: [-1.5, -1, -0.5, -1, 0, 1, 2, 1, -0.5, 0.5] },
-  { name: '低频增强', gains: [3, 3.5, 2, -0.5, -1, 0, 0.5, 0.5, 0, 0] },
-  { name: '轻柔夜听', gains: [0, 1, 1, 0.5, 0, 0.5, 0, -1.5, -2, -1.5] },
-  { name: '器乐细节', gains: [-1, 0, 0.5, -0.5, -1, 0, 1, 0.5, 1.5, 1] },
-  { name: 'WH-1000XM6', gains: [-1, -2.5, -2, -1.5, -0.5, 0.5, 1.5, 1, 0.5, 1] },
-  { name: 'AirPods Pro', gains: [1.5, 1.5, 1, 0.5, 0, 0, -0.5, -1, 0, 0.5] },
+  { name: '清澈人声', gains: [0, 0, -0.5, -1.5, -0.5, 0, 1.5, 1, -0.5, -0.5] },
+  { name: '低频增强', gains: [4, 3.5, 2, 0, -0.5, 0, 0, 0, 0, 0] },
+  { name: '轻柔夜听', gains: [0, 0.5, 0.5, 0, 0, 0, 0.5, -1, -2, -1.5] },
+  { name: '器乐细节', gains: [0, 0, 0, -0.5, -0.5, 0, 0.5, 1, 1, 1] },
 ];
-export interface EqualizerSettings { enabled: boolean; gains: number[]; trim: number; custom?: number[] }
+// Constrained 10-band fits to AutoEq's smoothed correction, referenced to
+// 600–1200 Hz, tapered above 6 kHz. Sources and fitting criteria in NOTICE.
+export const headphoneProfiles = [
+  { id: 'off', name: '关闭', gains: eqPresets[0].gains },
+  { id: 'xm6', name: 'WH-1000XM6', gains: [-4, -4, -4, -2.5, -1.5, 1.5, -2, -1.5, 1.5, 0.5] },
+  { id: 'pro', name: 'AirPods Pro 1', gains: [-0.5, -1, -2, -4, -1.5, 1, -4, 0.5, -0.5, 0] },
+  { id: 'pro2', name: 'AirPods Pro 2', gains: [-1, 2, 0.5, -1, -1, 0, 2, 1.5, 1, 0.5] },
+];
+export interface EqualizerSettings { enabled: boolean; gains: number[]; trim: number; custom?: number[]; headphone?: string }
+export function combinedGains(settings: EqualizerSettings) {
+  const profile = headphoneProfiles.find(p => p.id === settings.headphone);
+  if (!profile || profile.id === 'off') return settings.gains;
+  return settings.gains.map((value,i) => gain(value + profile.gains[i]));
+}
 function gain(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(-12, Math.min(12, Math.round(value * 2) / 2)) : 0;
 }
@@ -23,7 +34,8 @@ export function readEqualizer(value?: Partial<EqualizerSettings> | null): Equali
     return gain(values[high - 1] + fraction * (values[high] - values[high - 1]));
   });
   const custom = Array.isArray(value?.custom) && value.custom.length === gains.length ? value.custom.map(gain) : undefined;
-  return { enabled: value?.enabled === true, gains, trim: Math.min(0, gain(value?.trim)), custom };
+  const headphone = headphoneProfiles.find(p => p.id === value?.headphone)?.id ?? 'off';
+  return { enabled: value?.enabled === true, gains, trim: Math.min(0, gain(value?.trim)), custom, headphone };
 }
 
 function makeBand(context: BaseAudioContext, i: number) {
@@ -80,7 +92,8 @@ export class EqualizerOutput {
     input.connect(context.destination);
   }
   configure(settings: EqualizerSettings) {
-    const active = settings.enabled && (settings.trim !== 0 || settings.gains.some(Boolean));
+    const gains = combinedGains(settings);
+    const active = settings.enabled && (settings.trim !== 0 || gains.some(Boolean));
     if (!this.headroom && !active) return;
     clearTimeout(this.bypassTimer);
     if (!this.headroom) {
@@ -91,12 +104,12 @@ export class EqualizerOutput {
       this.input.connect(this.headroom);
     }
     const now = this.context.currentTime;
-    const level = active ? measureEqualizer(this.context.sampleRate, settings.gains).compensation + settings.trim : 0;
+    const level = active ? measureEqualizer(this.context.sampleRate, gains).compensation + settings.trim : 0;
     const target = 10 ** (level / 20);
     const preamp = this.headroom.gain;
     preamp.setTargetAtTime(target, now, target < preamp.value ? .004 : .035);
     this.bands.forEach((band, i) => {
-      const gain = active && eqFrequencies[i] < this.context.sampleRate / 2 ? settings.gains[i] : 0;
+      const gain = active && eqFrequencies[i] < this.context.sampleRate / 2 ? gains[i] : 0;
       band.gain.setTargetAtTime(gain, now, .012);
     });
     if (!active) this.bypassTimer = setTimeout(() => {

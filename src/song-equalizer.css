@@ -83,3 +83,17 @@
   .eq-band input { width: 22px; }
   .eq-band { font-size: 11px; }
 }
+.music-app:not(.reduce-motion) #song-eq-panel:not([hidden]) .eq-layout {
+  animation: eq-enter 240ms cubic-bezier(.2,.75,.25,1) both;
+}
+.music-app:not(.reduce-motion) #song-eq-panel:not([hidden]) .eq-graph {
+  animation: eq-rise 290ms cubic-bezier(.2,.75,.25,1) both;
+}
+@keyframes eq-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes eq-rise {
+  from { opacity: 0; transform: scaleY(.86); }
+  to { opacity: 1; transform: scaleY(1); }
+}

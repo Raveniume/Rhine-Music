@@ -11,6 +11,13 @@ export class ShadowUpdateBudget {
   invalidate() {
     this.invalid = true;
   }
+  skipMotionFrame(nowSeconds: number, activeHz: number) {
+    if (this.invalid || !Number.isFinite(nowSeconds) || nowSeconds - this.lastUpdate >= 1 / Math.max(1, activeHz)) return false;
+    this.throttled++;
+    this.skipped++;
+    this.reason = "cadence";
+    return true;
+  }
   shouldUpdate(
     state: readonly number[] | Float32Array,
     active: boolean,

@@ -2,7 +2,7 @@ import type { MusicTrack } from './music-types';
 
 export type PlaybackOrigin =
   | { type: 'playlist'; id: string; name: string; position: number; provider: import('./music-platform').MusicProvider }
-  | { type: 'search'; name: string; provider: import('./music-platform').MusicProvider }
+  | { type: 'search'; name: string; offset?: number; provider: import('./music-platform').MusicProvider }
   | { type: 'album'; id: string; name: string };
 export type QueueEntry = { id: string; temporary: true; replacement?: boolean; origin?: PlaybackOrigin };
 export const queueEntryKey = (track?: MusicTrack | null): string => track?.queueEntry?.id ?? track?.id ?? '';

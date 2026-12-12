@@ -53,6 +53,14 @@ V0.4.0 音频解码通过独立子进程调用用户本机安装的 FFmpeg / ffp
 
 APE 回归仅在本机临时目录使用 [FFmpeg 官方音频样本](https://samples.ffmpeg.org/A-codecs/lossless/)中的 `luckynight.ape`；它是官方说明所述的一分钟 CD 节选测试样本，来源标注不代表授予音乐再分发许可。文件没有复制进项目，也不进入任何源码包。其他新增音频测试使用现场生成的短正弦波，不使用用户私人曲库。路线与验证详见 [AUDIO-V0.4.0.md](docs/AUDIO-V0.4.0.md)。
 
+## 均衡器
+
+耳机校正基于 AutoEq 整理的公开测量结果。使用的三组数据分别来自 [Kuulokenurkka · WH-1000XM6](https://github.com/jaakkopasanen/AutoEq/blob/master/results/Kuulokenurkka/over-ear/Sony%20WH-1000XM6/Sony%20WH-1000XM6.csv)、[Super Review · AirPods Pro](https://github.com/jaakkopasanen/AutoEq/blob/master/results/Super%20Review/in-ear/Apple%20AirPods%20Pro/Apple%20AirPods%20Pro.csv) 和 [HypetheSonics · AirPods Pro 2](https://github.com/jaakkopasanen/AutoEq/blob/master/results/HypetheSonics/GRAS%20RA0045%20in-ear/Apple%20Airpods%20Pro%202/Apple%20Airpods%20Pro%202.csv)。[AutoEq 许可](third-party/AutoEq-LICENSE.txt)
+
+取 CSV 的 equalization 列，以 600–1200 Hz 的对数频率均值为基准，6–12 kHz 之间逐渐减小校正量。按 48 kHz 采样率、两端搁架及中间八段 Q≈1.414 的峰值滤波器做最小二乘拟合，每段校正限制在 ±4 dB。软件将音色预设与耳机校正相加后限制在 ±12 dB，并按实际采样率重新计算整条滤波链的频响和前级余量。
+
+「清澈人声」参考人声清晰度和齿音所在的频段，适度压低低中频、突出 2–4 kHz。它作用于整首歌曲，听感受录音、佩戴和设备影响。[iZotope 人声均衡指南](https://izotope.com/community/blog/how-to-eq-vocals/)
+
 ## 在线资料
 
 Together1 的一起听适配参考 [Cove Resonance](https://github.com/yanceydaisy/cove-resonance) 的公开协议与原生票据连接流程，保留 [MIT 许可](third-party/Cove-Resonance-LICENSE.txt)。聊天依赖网易云云信 [node-nim](https://github.com/netease-im/node-nim) 10.10.13，npm 元数据标注 ISC；其附带下载的原生 SDK 另须核实再分发授权，当前仅用于本机开发体验，见 [依赖说明](third-party/NODE-NIM-NOTICE.md)。本项目不宣称获得平台的官方合作或服务授权。

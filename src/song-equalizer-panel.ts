@@ -1,4 +1,4 @@
-import { eqFrequencies, eqPresets, measureEqualizer, type EqualizerSettings } from './music-equalizer';
+import { combinedGains, eqFrequencies, eqPresets, headphoneProfiles, measureEqualizer, type EqualizerSettings } from './music-equalizer';
 import './song-equalizer.css';
 
 export const equalizerMarkup = `<button type="button" class="song-eq-button" data-action="equalizer" aria-controls="song-eq-panel" aria-label="音效" title="音效"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h2m4 0h12"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg></button>`;
@@ -15,8 +15,8 @@ function markup() {
     <aside class="eq-presets">
       <button class="eq-back">← 返回歌曲</button>
       <h2>音效预设</h2>${presetButtons(0,5)}
-      <h2>耳机</h2>${presetButtons(5,7)}
-      <h2>我的调音</h2><button data-preset="-1">自定义</button>
+      <button data-preset="-1">自定义</button>
+      <h2>耳机校正</h2>${headphoneProfiles.map(p => `<button data-headphone="${p.id}">${p.name}</button>`).join('')}
     </aside>
     <div class="eq-console">
       <header><h1>均衡器</h1><span class="eq-current"></span>
@@ -53,6 +53,7 @@ export function mountEqualizer(stage: HTMLElement, settings: EqualizerSettings, 
   const toggle = panel.querySelector<HTMLButtonElement>('.eq-toggle')!;
   const trim = panel.querySelector<HTMLInputElement>('footer input')!;
   const presets = [...panel.querySelectorAll<HTMLButtonElement>('[data-preset]')];
+  const headphones = [...panel.querySelectorAll<HTMLButtonElement>('[data-headphone]')];
   const bands = [...panel.querySelectorAll<HTMLInputElement>('[data-band]')];
   const dots = [...panel.querySelectorAll<HTMLElement>('.eq-graph i')];
   let scale = 12;
@@ -60,11 +61,12 @@ export function mountEqualizer(stage: HTMLElement, settings: EqualizerSettings, 
   function paint() {
     const current = customSelected ? -1 : eqPresets.findIndex(p => p.gains.every((v,i) => v === settings.gains[i]));
     for (const button of presets) button.setAttribute('aria-pressed', String(Number(button.dataset.preset) === current));
+    for (const button of headphones) button.setAttribute('aria-pressed', String(button.dataset.headphone === settings.headphone));
     panel.querySelector('.eq-current')!.textContent = eqPresets[current]?.name ?? '自定义';
     toggle.setAttribute('aria-checked', String(settings.enabled));
     toggle.querySelector('span')!.textContent = settings.enabled ? '已开启' : '已关闭';
     const rate = sampleRate();
-    const {db, compensation} = measureEqualizer(rate, settings.gains);
+    const {db, compensation} = measureEqualizer(rate, combinedGains(settings));
     scale = Math.max(...db) > 12 || Math.min(...db) < -12 ? 24 : 12;
     panel.querySelectorAll('.eq-scale span').forEach((node,i) => {
       const level = (2-i) * scale/2;
@@ -106,7 +108,11 @@ export function mountEqualizer(stage: HTMLElement, settings: EqualizerSettings, 
   toggle.onclick = () => commit({...settings, enabled: !settings.enabled});
   panel.querySelector<HTMLButtonElement>('.eq-reset')!.onclick = () => {
     customSelected = false;
-    commit({...settings, gains:[...eqPresets[0].gains], trim:0});
+    commit({...settings, gains:[...eqPresets[0].gains], trim:0, headphone:'off'});
+  };
+  for (const button of headphones) button.onclick = () => {
+    const headphone = button.dataset.headphone;
+    commit({...settings, enabled:settings.enabled || headphone !== 'off', headphone});
   };
   for (const button of presets) button.onclick = () => {
     const preset = eqPresets[Number(button.dataset.preset)];

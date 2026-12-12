@@ -62,6 +62,7 @@ export class CoverClarityState {
 /** Present the budget scene, then draw only visible paper inserts at native
  * display resolution, after DOF/transmission. No full native-size scene render. */
 export class CoverClarityPass extends Pass {
+  directOutput?: import('three/addons/postprocessing/OutputPass.js').OutputPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private state: CoverClarityState;
@@ -116,8 +117,13 @@ export class CoverClarityPass extends Pass {
       this.scene.background = null; this.scene.overrideMaterial = null;
       renderer.autoClear = false;
       renderer.setRenderTarget(target);
-      this.copy.uniforms.tDiffuse.value = read.texture;
-      this.quad.render(renderer);
+      if (this.directOutput) {
+        this.directOutput.renderToScreen = this.renderToScreen;
+        this.directOutput.render(renderer, _write, read, 0, false);
+      } else {
+        this.copy.uniforms.tDiffuse.value = read.texture;
+        this.quad.render(renderer);
+      }
       if (target) this.size.set(target.width, target.height);
       else renderer.getDrawingBufferSize(this.size);
       this.state.inverseSize.value.set(1 / this.size.x, 1 / this.size.y);
@@ -154,7 +160,7 @@ export class CoverClarityPass extends Pass {
     }
   }
   getStats() {
-    return { enabled: this.enabled, frames: this.frames, width: this.size.x, height: this.size.y,
+    return { enabled: this.enabled, directOutput: !!this.directOutput, frames: this.frames, width: this.size.x, height: this.size.y,
       fallbackDepthFrames: this.fallbackFrames, coverDraws: this.coverDraws,
       afterDepthOfField: true, bypassesGlassTransmission: true };
   }

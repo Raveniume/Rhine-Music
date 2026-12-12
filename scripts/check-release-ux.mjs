@@ -60,7 +60,7 @@ const wordLyrics = Array.from({length:20},(_,i)=>{
   if(i===0)return '[0,5400](0,500,0)夜(500,500,0)色(1000,500,0)慢(1500,500,0)慢(2000,500,0)落(2500,500,0)在(3000,600,0)窗(3600,1800,0)前';
   return `[${i*6000},5400]`+Array.from(text).map((word,j,all)=>`(${i*6000+Math.floor(j*5400/all.length)},${Math.floor(5400/all.length)},0)${word}`).join('');
 }).join('\n');
-const searchTracks=tracks.slice(0,2).map((t,i)=>({...t,id:'netease-'+(9000+i),title:'搜索独立曲目 '+(i+1),onlineSource:{...t.onlineSource,id:String(9000+i)}}));
+const searchTracks=tracks.slice(0,40).map((t,i)=>({...t,id:'netease-'+(9000+i),title:'搜索独立曲目 '+(i+1),onlineSource:{...t.onlineSource,id:String(9000+i)}}));
 let releaseDelayed;
 const delayedPage = new Promise(resolve => { releaseDelayed=resolve; });
 await page.route('**/api/**',async route=>{
@@ -68,7 +68,8 @@ await page.route('**/api/**',async route=>{
   if (p.endsWith('/auth/start')) { await route.fulfill({json:{id:'synthetic-qr',image:'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4Ij48cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgc3R5bGU9ImZpbGw6d2hpdGUiLz48L3N2Zz4=',expiresAt:Date.now()+60000}}); return; }
   if(p.includes('/456/') && p.endsWith('/tracks')) { await delayedPage; await route.fulfill({json:{tracks:tracks.slice(0,12),total:12}}).catch(()=>{});return; }
   if(p==='/api/fixture.wav'){await route.fulfill({contentType:'audio/wav',body:silence});return;}
-  const json=p.endsWith('/search')?{provider:'netease',query:'fixture',tracks:searchTracks,offset:0,limit:20,total:2,hasMore:false}:p.includes('/prepare/')?{audioUrl:url.origin+'/api/fixture.wav',duration:180}:p==='/api/library'?{version:1,albums:[],genres:[],roots:[],scan:{running:false},onlineEnabled:true}:
+  const offset=Number(url.searchParams.get('offset')) || 0;
+  const json=p.endsWith('/search')?{provider:'netease',query:'fixture',tracks:searchTracks.slice(offset,offset+20),offset,limit:20,total:40,hasMore:offset===0}:p.includes('/prepare/')?{audioUrl:url.origin+'/api/fixture.wav',duration:180}:p==='/api/library'?{version:1,albums:[],genres:[],roots:[],scan:{running:false},onlineEnabled:true}:
     p==='/api/audio/capabilities'?{decoderAvailable:false,nativeAvailable:false,devices:[]}:
     p.endsWith('/auth/status')?{loggedIn:p.includes('/netease/'),profile:{nickname:'合成测试用户',userId:'12345'}}:
     p.endsWith('/playlist-management')?{session:'synthetic',create:true,rename:true,delete:true,add:true,remove:true}:
@@ -86,7 +87,11 @@ async function checkEqualizer() {
   assert.ok(Math.abs(modeButton.y - effectsButton.y) < 1 && effectsButton.x > modeButton.x + 100);
   await button.click();
   const effects = page.locator('#song-eq-panel');
+  await effects.getByText('清澈人声', {exact:true}).first().click();
   await effects.getByText('WH-1000XM6', {exact:true}).first().click();
+  assert.equal(await effects.locator('[data-preset="1"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await effects.locator('[data-headphone="xm6"]').getAttribute('aria-pressed'),'true');
+  await effects.evaluate(panel => Promise.all(panel.getAnimations({subtree:true}).map(a => a.finished)));
   assert.equal(await effects.locator('[role=switch]').getAttribute('aria-checked'),'true');
   assert.equal(await effects.locator('[data-band]').count(),10);
   const curve = await effects.locator('.eq-curve').getAttribute('d');
@@ -132,16 +137,32 @@ async function checkPlaybackRegression() {
   await page.locator('[data-playlist-detail-track="0"]:enabled').waitFor();
   await page.waitForTimeout(700);
   await page.screenshot({path:output+'/playlist-from-song.png'});
+  const playbackId = await page.evaluate(() => window.rhineMusic.player.currentTrack.id);
+  await page.locator('#transport-track').click();
+  await page.waitForFunction(id => document.querySelector('#song-view')?.dataset.song === id &&
+    window.rhineMusic.player.currentTrack.id === id && window.rhineMusic.presentation.menuVisible, playbackId);
+  await page.locator('#album-detail-content [data-playlist-open]').click();
   await page.locator('[data-playlist-detail-track="0"]').click();
   await page.locator('#song-view').waitFor();
   await page.locator('[data-action="search"]').first().click();
   assert.equal(await page.locator('#online-search').getAttribute('autocomplete'), 'off');
   await page.locator('#online-search').fill('fixture');
   await page.locator('#online-search').press('Enter');
-  await page.locator('[data-online-track="netease-9000"]').waitFor();
-  await page.locator('[data-online-track="netease-9000"]').click();
-  await page.waitForFunction(() => document.querySelector('#song-view')?.dataset.song === 'netease-9000' && window.rhineMusic.player.playing);
-  await page.waitForFunction(() => window.rhineMusic.player.currentTrack?.id !== 'netease-9000' && window.rhineMusic.player.playing);
+  await page.locator('[data-online-page="20"]').click();
+  const result = page.locator('[data-online-track="netease-9034"]');
+  await result.scrollIntoViewIfNeeded();
+  const scroll = await page.locator('.music-panel').evaluate(node => node.scrollTop);
+  assert.ok(scroll > 0);
+  await result.click();
+  await page.waitForFunction(() => document.querySelector('#song-view')?.dataset.song === 'netease-9034' && window.rhineMusic.player.playing);
+  await page.locator('[data-action="reopen-search"]').click();
+  assert.equal(await page.locator('#online-search').inputValue(),'fixture');
+  await page.locator('[data-online-track="netease-9034"][aria-pressed=true]').waitFor();
+  assert.ok(Math.abs(await page.locator('.music-panel').evaluate(node => node.scrollTop) - scroll) < 2);
+  assert.match(await page.locator('.online-search-status').innerText(), /第 2 页/);
+  await page.screenshot({path:output+'/restored-search.png'});
+  await page.locator('[data-action="close-panel"]').click();
+  await page.waitForFunction(() => window.rhineMusic.player.currentTrack?.id !== 'netease-9034' && window.rhineMusic.player.playing);
   await page.waitForFunction(() => document.querySelector('#song-view')?.dataset.song === window.rhineMusic.player.currentTrack.id &&
     window.rhineMusic.selectedAlbum?.tracks[0]?.id === window.rhineMusic.player.currentTrack.id);
   console.log('Search replacement ended and detail resumed the original shuffled queue', await title.innerText());

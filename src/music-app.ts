@@ -316,7 +316,8 @@ let queueView = false, searchShelfActive = false;
 let searchReturn: { destination: BrowseReturn; mode: 'archive' | 'detail'; detailRow?: number; scroll: number } | undefined;
 let queueActivated = false;
 let queueSource: PlaybackOrigin | undefined;
-type SearchShelf = { tracks: import('./music-types').MusicTrack[]; name: string; provider: MusicProvider };
+type SearchShelf = { tracks: import('./music-types').MusicTrack[]; name: string; provider: MusicProvider;
+  results?: import('./music-types').OnlineSearchResults; scroll?: number; offset?: number };
 let searchShelf: SearchShelf | undefined;
 const searchShelves = new Map<string, SearchShelf>();
 type BrowseReturn = { kind: 'playlist'; row: number; song: number } | { kind: 'search'; source: SearchShelf; index: number } | { kind: 'library'; albumId?: string };
@@ -1536,7 +1537,10 @@ function renderDetail() {
     <div id="album-tab-content" role="tabpanel" aria-labelledby="tab-${activeTab}">${activeTab === "tracks" ? trackList(a, discs) : albumAbout(a)}</div>`}`;
   const songTitle = a.playback?.songTitle || a.title;
   const playlistRow = a.playlistCell ? playlistLibrary.playlists.findIndex(playlist => playlist.id === a.playlistCell?.playlistId) : -1;
-  const breadcrumb = a.playlistCell && playlistRow >= 0
+  const search = searchOrigin(a);
+  const breadcrumb = search
+    ? `<button class="detail-breadcrumb" data-action="reopen-search">${esc(musicPlatforms[search.provider])} / ${esc(search.name)} ↗</button>`
+    : a.playlistCell && playlistRow >= 0
     ? `<button class="detail-breadcrumb" data-playlist-open="${playlistRow}">${esc(musicPlatforms[a.tracks[0]?.onlineSource?.provider || activeProvider] || '网易云音乐')} / ${esc(a.playlistCell.playlistName)} ↗</button>`
     : `<span>${esc(a.tracks[0]?.onlineSource ? musicPlatforms[a.tracks[0].onlineSource.provider] : 'LOCAL MUSIC')} / ${esc(a.playlistCell?.playlistName || a.tracks[0]?.onlineSource?.albumTitle || a.title)}</span>`;
   article.innerHTML = songDetail ? `<div class="detail-overline">${breadcrumb}</div><h1 title="${esc(songTitle)}">${albumTitleMarkup(songTitle)}</h1><p class="detail-artist">${esc(a.tracks[0]?.artist || a.artist)}</p>${a.tracks.length ? songView.markup(a) : trackList(a, 1)}` : albumMarkup;
@@ -2113,12 +2117,22 @@ function renderLoginPanel() {
   $("#panel-body").innerHTML = `<div class="login-provider-tabs" role="tablist" aria-label="音乐平台"><button type="button" data-login-provider="netease" aria-selected="${loginProvider === 'netease'}">网易云音乐</button><button type="button" data-login-provider="qq" aria-selected="${loginProvider === 'qq'}">QQ 音乐</button></div><section class="netease-login dedicated-login"></section>`;
   platformLogins[loginProvider].mount($(".dedicated-login"), true);
 }
+function searchOrigin(album: import('./music-types').MusicAlbum) {
+  if (!album.playback) return;
+  if (!album.playback.queueShelf && searchShelfActive) return searchShelf;
+  const track = album.tracks[0];
+  const origin = track?.queueEntry?.origin ?? track?.queueOrigin;
+  if (origin?.type === 'search') return origin;
+}
+function searchPageKey(source: Pick<SearchShelf, 'provider' | 'name' | 'offset'>) {
+  return `${source.provider}:${source.offset ?? 0}:${source.name}`;
+}
 function rememberSearchShelf() {
   const source = onlineSearch.modelSource;
-  searchShelf = { ...source, tracks: [...source.tracks] };
-  searchShelves.delete(`${source.provider}:${source.name}`); searchShelves.set(`${source.provider}:${source.name}`, searchShelf);
+  const snapshot = { ...source, tracks: [...source.tracks] };
+  searchShelves.delete(searchPageKey(source)); searchShelves.set(searchPageKey(source), snapshot);
   while (searchShelves.size > 4) searchShelves.delete(searchShelves.keys().next().value!);
-  return searchShelf;
+  return snapshot;
 }
 function enqueueNext(track: import('./music-types').MusicTrack, origin?: PlaybackOrigin) {
   if (together.active && track.onlineSource?.provider !== 'netease') { notify('一起听期间只能添加网易云歌曲。'); return; }
@@ -2131,7 +2145,7 @@ const onlineSearch = new OnlineMusicSearch((track, queue) => {
   if (playerState.backend !== 'browser') { notify('当前音频输出不支持在线歌曲。'); return; }
   if (playerState.currentTrack?.id === track.id && !['idle', 'error'].includes(playerState.transport)) { void player.toggle(); return; }
   const source = rememberSearchShelf();
-  const origin: PlaybackOrigin = { type: 'search', name: source.name, provider: source.provider };
+  const origin: PlaybackOrigin = { type: 'search', name: source.name, provider: source.provider, offset: source.offset };
   queueActivated = true;
   browseLibraryDuringPlayback = true;
   if (!playerState.queue.length) queueSource = origin;
@@ -2140,7 +2154,7 @@ const onlineSearch = new OnlineMusicSearch((track, queue) => {
   });
 }, platformLogins[activeProvider], track => { void playlistManager.open(track.onlineSource!.provider, { track }); }, track => {
   const source = rememberSearchShelf();
-  enqueueNext(track, { type: 'search', name: source.name, provider: source.provider });
+  enqueueNext(track, { type: 'search', name: source.name, provider: source.provider, offset: source.offset });
 });
 const playlistManager = new PlaylistManager(stage, async () => {
   if (!accountActive) return;
@@ -2221,7 +2235,7 @@ async function showSearchShelf(source: SearchShelf, index = 0) {
 }
 async function openQueueSource() {
   const track = currentAlbum()?.tracks[0] ?? playerState.currentTrack;
-  const origin = track?.queueEntry?.origin ?? track?.queueOrigin ?? (searchShelfActive && searchShelf ? { type: 'search' as const, name: searchShelf.name, provider: searchShelf.provider } : queueSource);
+  const origin = track?.queueEntry?.origin ?? track?.queueOrigin ?? (searchShelfActive && searchShelf ? { type: 'search' as const, name: searchShelf.name, provider: searchShelf.provider, offset: searchShelf.offset } : queueSource);
   queueReturn = undefined;
   if (origin?.type === 'playlist' && accountActive && origin.provider === activeProvider) {
     queueView = false; searchShelfActive = false; browseLibraryDuringPlayback = true; playbackVisualGeneration++;
@@ -2229,7 +2243,7 @@ async function openQueueSource() {
     if (row >= 0) { await navigatePlaylist(row, track ? playlistLibrary.position(row, track.id) ?? origin.position : origin.position); return; }
   }
   if (origin?.type === 'search' && track) {
-    const source = searchShelves.get(`${origin.provider}:${origin.name}`) ?? { tracks: [track], name: origin.name, provider: origin.provider };
+    const source = searchShelves.get(searchPageKey(origin)) ?? { tracks: [track], name: origin.name, provider: origin.provider, offset: origin.offset };
     await showSearchShelf(source, Math.max(0, source.tracks.findIndex(item => item.id === track.id))); return;
   }
   queueReturn = { kind: 'library', albumId: origin?.type === 'album' ? origin.id : track?.albumId };
@@ -2255,17 +2269,45 @@ async function returnFromSearch() {
 async function locatePlayingTrack() {
   const epoch = ++locatePlayingEpoch, track = playerState.currentTrack;
   if (!track) return;
-  if ((track.queueEntry?.origin ?? track.queueOrigin)?.type === 'search') captureSearchReturn();
+  if (overview) { setOverview(false, false); overviewUI.finish(); }
+  const origin = track.queueEntry?.origin ?? track.queueOrigin;
+  if (origin?.type === 'search') captureSearchReturn();
   const key = queueEntryKey(track);
   playlistDetailEpoch++; playlistList?.destroy(); playlistList = undefined; playlistDetail = undefined;
-  const origin = track.queueEntry?.origin ?? track.queueOrigin;
+  playlistSelectionEpoch++; playlistNavigationTarget = undefined;
+  // Keep the current library when the record is already projected. Locating
+  // playback must never replace the queue, seek the audio or start a new play.
+  if (origin?.type === 'playlist' && accountView && !track.queueEntry) {
+    const index = records.findIndex(r => r.album?.playlistCell?.playlistId === origin.id && r.album.tracks[0]?.id === track.id);
+    if (index >= 0) {
+      browseLibraryDuringPlayback = false;
+      followedPlaylistTrack = track.id;
+      if (index === selected && !presentation.pendingSelection) {
+        if (mode === 'detail') renderDetail();
+        setMode('detail');
+      } else select(index, undefined, true);
+      return;
+    }
+  }
   if (origin?.type === 'search') {
-    const source = searchShelves.get(`${origin.provider}:${origin.name}`) ?? {tracks:[track],name:origin.name,provider:origin.provider};
-    await showSearchShelf(source, Math.max(0,source.tracks.findIndex(item=>item.id===track.id)));
-  } else await showQueueShelf();
+    const source = searchShelves.get(searchPageKey(origin)) ?? {tracks:[track],name:origin.name,provider:origin.provider,offset:origin.offset};
+    if (!searchShelfActive || searchShelf !== source) {
+      await showSearchShelf(source.tracks.some(item => item.id === track.id) ? source : { ...source, tracks:[track], results:undefined },
+        Math.max(0,source.tracks.findIndex(item=>item.id===track.id)));
+    }
+  } else {
+    if (!queueView) queueReturn = snapshotBrowse();
+    queueActivated = true;
+    browseLibraryDuringPlayback = false;
+    if (queueShelfLane < 0) playbackVisualKey = '';
+    await syncPlaybackAlbums(playerState);
+  }
   if (epoch !== locatePlayingEpoch || queueEntryKey(playerState.currentTrack) !== key) return;
-  const index = records.findIndex(record => record.album?.playback?.entryId === key || record.album?.tracks[0]?.id === track.id);
-  if (index >= 0) select(index, undefined, true);
+  const index = records.findIndex(record => origin?.type === 'search'
+    ? record.album?.playback && !record.album.playback.queueShelf && record.album.tracks[0]?.id === track.id
+    : record.album?.playback?.queueShelf && record.album.playback.entryId === key);
+  if (index === selected && mode === 'detail' && !presentation.pendingSelection) renderDetail();
+  else if (index >= 0) select(index, undefined, true);
 }
 function updateQueueControls() {
   stage.dataset.queueView = String(queueView);
@@ -2859,7 +2901,7 @@ async function playAlbumRecord(a: MusicAlbum, id?: string) {
       if (playerState.currentTrack?.id === a.tracks[0].id && !['idle', 'error'].includes(playerState.transport)) {
         await player.toggle(); return;
       }
-      const origin: PlaybackOrigin = { type: 'search', name: searchShelf.name, provider: searchShelf.provider };
+      const origin: PlaybackOrigin = { type: 'search', name: searchShelf.name, provider: searchShelf.provider, offset: searchShelf.offset };
       const openingDetail = presentation.openingOrDetail;
       // This explicit handoff owns the scene route; a transport notification
       // must not close the detail view before its intended route is captured.
@@ -3041,6 +3083,16 @@ document.addEventListener("click", (e) => {
     return;
   }
   switch (action) {
+    case 'reopen-search': {
+      const album = currentAlbum();
+      const origin = album && searchOrigin(album);
+      if (!origin || origin.provider !== activeProvider) break;
+      const source = origin === searchShelf ? searchShelf : searchShelves.get(searchPageKey(origin));
+      searchSource = 'network';
+      openPanel('search');
+      onlineSearch.restore(origin.name, source?.results, source?.scroll, origin.offset);
+      break;
+    }
     case 'open-current-playlist': {
       const cell = currentAlbum()?.playlistCell;
       if (cell) void openPlaylistDetail(cell.playlistIndex);
@@ -3146,17 +3198,7 @@ document.addEventListener("click", (e) => {
       });
       break;
     case "locate-playing": {
-      if (queueView || searchShelfActive || playerState.currentTrack?.queueEntry || playerState.currentTrack?.queueOrigin?.type === 'search') { closePanel(() => void locatePlayingTrack()); break; }
-      if (accountActive && playlistPlaybackId) {
-        const row = playlistLibrary.playlists.findIndex(playlist => playlist.id === playlistPlaybackId);
-        const album = playlistLibrary.albums().find(album => album.playlistCell?.playlistId === playlistPlaybackId && album.tracks[0]?.id === playerState.currentTrack?.id);
-        if (album?.playlistCell) { closePanel(() => void navigatePlaylist(row, album.playlistCell!.songIndex)); break; }
-      }
-      const track = playerState.currentTrack;
-      if (browseLibraryDuringPlayback) { closePanel(() => void showQueueShelf()); break; }
-      if (records[0]?.album?.playback) { closePanel(() => select(playerState.currentIndex, undefined, true)); break; }
-      if (track?.onlineSource) { searchSource = "network"; openPanel("search"); break; }
-      if (track) revealAlbum(track.albumId, track.id, { reuseOpenAlbum: true });
+      closePanel(() => void locatePlayingTrack().catch(error => notify(String(error))));
       break;
     }
     case "close-panel":

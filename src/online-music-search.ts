@@ -8,7 +8,29 @@ import { neteaseProvider } from './platform-provider';
 import { songActionButton, songActionIcons } from './music-song-actions';
 
 export class OnlineMusicSearch {
-  get modelSource() { return { tracks: this.results?.tracks ?? [], name: this.query, provider: this.login.provider }; }
+  get modelSource() {
+    return { tracks: this.results?.tracks ?? [], name: this.query, provider: this.login.provider,
+      results: this.results, offset: this.results?.offset ?? 0, scroll: this.container?.closest('.music-panel')?.scrollTop ?? 0 };
+  }
+  restore(query: string, results?: OnlineSearchResults, scroll = 0, offset = 0) {
+    const container = this.container;
+    if (!container) return;
+    this.controller?.abort();
+    this.generation++;
+    this.query = query;
+    container.querySelector<HTMLInputElement>('#online-search')!.value = query;
+    if (!results || results.provider !== this.login.provider) {
+      this.results = undefined;
+      this.render();
+      void this.search(query, offset);
+      return;
+    }
+    this.results = results;
+    this.offset = results.offset;
+    this.render();
+    const panel = container.closest<HTMLElement>('.music-panel');
+    if (panel) panel.scrollTop = scroll;
+  }
   private controller?: AbortController;
   private generation = 0;
   private results?: OnlineSearchResults;
