@@ -475,19 +475,18 @@ pub fn setup_taskbar_window(app: &AppHandle, service_url: &tauri::Url) -> Result
     }
     let app_handle = app.clone();
     std::thread::spawn(move || {
-        let mut previous = None;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
+            if !LYRICS_VISIBLE.load(Ordering::Acquire) || !LYRICS_ENABLED.load(Ordering::Acquire) {
+                continue;
+            }
             let Some(window) = app_handle.get_webview_window("taskbar-lyrics") else {
                 break;
             };
             let placement = taskbar_placement(window.scale_factor().unwrap_or(1.0));
-            let active = LYRICS_VISIBLE.load(Ordering::Acquire) && LYRICS_ENABLED.load(Ordering::Acquire);
             // Explorer can hide a tool window during Alt+Tab or a taskbar
             // refresh without changing the taskbar rectangle. Re-apply the
             // placement while lyrics are active so the window is restored.
-            if placement == previous && !active { continue; }
-            previous = placement;
             let _ = app_handle.run_on_main_thread(move || {
                 if let Some(value) = placement {
                     let visible = LYRICS_VISIBLE.load(Ordering::Acquire)

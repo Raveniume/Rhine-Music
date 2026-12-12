@@ -100,7 +100,6 @@ export class MusicSongView {
     this.reveal.reset();
     this.viewEvents?.abort(); this.viewEvents = new AbortController(); if (this.tab !== "together") this.tab = "lyrics";
     const tabs = document.querySelector<HTMLElement>("#song-view .song-view-tabs");
-    if (tabs) this.mountEffects?.(tabs.parentElement!, this.viewEvents.signal);
     this.tabsResize?.disconnect();
     this.tabsResize = new ResizeObserver(() => this.syncTabIndicator(false));
     if (tabs) this.tabsResize.observe(tabs);
@@ -127,7 +126,31 @@ export class MusicSongView {
     }
   }
 
-  mountEffects?: (root: HTMLElement, signal: AbortSignal) => void;
+  effectsEnabled = false;
+  background = false;
+  private lowPower = false;
+  setLowPower(value: boolean) {
+    this.lowPower = value;
+    if (this.amll) this.amll.lowPower = value;
+  }
+
+  updateBackground(state: MusicPlayerState) {
+    this.state = state;
+    if (state.currentTrack && !['idle', 'error'].includes(state.transport)) {
+      const track = state.currentTrack, source = track.onlineSource;
+      const cached = source ? this.cache.get(`${source.provider}:${source.id}`) : undefined;
+      this.emitDesktopLyric(track, cached, state.currentTime);
+      if (source) this.ensure(track);
+    } else this.clearDesktopLyric();
+  }
+
+  private clearDesktopLyric() {
+    if (!this.desktopLyricKey) return;
+    this.desktopLyricKey = '';
+    window.dispatchEvent(new CustomEvent('rhine-lyric-state', { detail: {
+      visible: false, current: '', next: '', title: '', artist: '', playing: false, instrumental: false,
+    }}));
+  }
 
   selectTab(tab: "info" | "lyrics" | "together") {
     if (this.disposed || tab === this.tab) return;
@@ -146,6 +169,7 @@ export class MusicSongView {
 
   update(state: MusicPlayerState, detailActive: boolean) {
     if (this.disposed) return;
+    if (this.background) { this.updateBackground(state); return; }
     const wasDetailActive = this.detailActive;
     const enteringDetail = detailActive && !wasDetailActive;
     if (enteringDetail) this.tab = "lyrics";
@@ -169,6 +193,7 @@ export class MusicSongView {
       const order = root.querySelector<HTMLButtonElement>('.lyric-playback-mode')!;
       const effects = root.querySelector<HTMLButtonElement>('.song-eq-button')!;
       effects.disabled = state.backend !== 'browser';
+      effects.classList.toggle('active', this.effectsEnabled && !effects.disabled);
       const orderMode = state.playbackMode;
       if (order.dataset.mode !== orderMode) {
         const orderLabel = {sequential: '顺序播放', shuffle: '随机播放', 'repeat-one': '单曲循环'}[orderMode];
@@ -216,15 +241,7 @@ export class MusicSongView {
       const node = this.mini.querySelector<HTMLElement>('[data-mini-lyric]')!;
       if (node.textContent !== line) node.textContent = line;
       if (track.onlineSource) this.ensure(track);
-    } else if (this.desktopLyricKey) {
-      // A stopped/error transport can retain the last track object in the
-      // player state. Explicitly clear the desktop surface so its window does
-      // not keep showing a stale line after playback has ended.
-      this.desktopLyricKey = '';
-      window.dispatchEvent(new CustomEvent('rhine-lyric-state', { detail: {
-        visible: false, current: '', next: '', title: '', artist: '', playing: false, instrumental: false,
-      }}));
-    }
+    } else this.clearDesktopLyric();
     for (const input of document.querySelectorAll<HTMLInputElement>('.playback-seek')) {
       const owner = input.closest<HTMLElement>('[data-song]');
       const matching = active && owner?.dataset.song === state.currentTrack?.id;
@@ -323,6 +340,7 @@ export class MusicSongView {
           this.manualLyricsUntil = 0;
           this.seek(Math.min(state.duration, Math.max(0, seconds)));
         });
+        this.amll.lowPower = this.lowPower;
         this.amllNode = node;
       }
       node.dataset.engine = 'amll';

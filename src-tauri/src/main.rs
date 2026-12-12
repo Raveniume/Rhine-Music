@@ -378,9 +378,16 @@ fn main() {
                 while events.recv().is_ok() {
                     let Ok(minimized) = view.is_minimized() else { break; };
                     let hidden = minimized || !view.is_visible().unwrap_or(false);
+                    // WebView2 may retain DOM focus after another application takes the foreground.
+                    #[cfg(windows)]
+                    let focused = view.hwnd().is_ok_and(|handle| unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == handle.0 as _
+                    });
+                    #[cfg(not(windows))]
+                    let focused = view.is_focused().unwrap_or(true);
                     let Ok(fullscreen) = view.is_fullscreen() else { break; };
                     let Ok(maximized) = view.is_maximized() else { break; };
-                    if view.eval(&format!("window.dispatchEvent(new CustomEvent('rhine-desktop-visibility',{{detail:{{hidden:{hidden}}}}}));window.dispatchEvent(new CustomEvent('rhine-desktop-window-state',{{detail:{{fullscreen:{fullscreen},maximized:{maximized}}}}}));")).is_err() { break; }
+                    if view.eval(&format!("window.dispatchEvent(new CustomEvent('rhine-desktop-visibility',{{detail:{{hidden:{hidden},focused:{focused}}}}}));window.dispatchEvent(new CustomEvent('rhine-desktop-window-state',{{detail:{{fullscreen:{fullscreen},maximized:{maximized}}}}}));")).is_err() { break; }
                 }
             });
             window.on_window_event(move |event| {

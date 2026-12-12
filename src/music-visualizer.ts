@@ -95,6 +95,8 @@ export class MusicVisualizer {
       ?Math.max(128,Math.min(this.options.style==='dots'?768:512,Math.round(this.width/(this.options.style==='dots'?3:5)))):128;
     if(this.levels.length!==size || this.levels===this.wave.levels)this.levels=new Float32Array(size);
   }
+  private background = false;
+  setBackground(background: boolean) { this.background = background; }
   setHidden(hidden:boolean){this.hidden=hidden;this.refresh();}
   refresh() {
     if(this.disposed)return;
@@ -145,7 +147,7 @@ export class MusicVisualizer {
     if(this.disposed||this.canvas.hidden)return;
     const {state,reduced,sampleRate}=this.view();
     if(document.hidden||this.hidden){this.refresh();return;}
-    const interval=reduced?125:1000/60;
+    const interval = reduced ? 125 : 1000 / (this.background ? 24 : 60);
     if(this.last && now-this.last<interval-.5){this.frame=requestAnimationFrame(this.draw);return;}
     const dt=this.last?Math.min(.15,(now-this.last)/1000):1/30;this.last=now;
     const real=state.playing&&!state.loading&&this.read(this.samples);

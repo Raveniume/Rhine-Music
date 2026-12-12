@@ -358,6 +358,8 @@ let toastTimer: ReturnType<typeof setTimeout>,
   pollTimer: ReturnType<typeof setTimeout> | undefined;
 let columnMemory = new Map<string, string>();
 let playerState: MusicPlayerState;
+let frameDisposed = false, frameSuspended = false;
+let nativeHidden = false;
 let outputBusy = false;
 let audioOutputsChecked = false;
 let outputStatus = "正在检查本机音频输出…";
@@ -949,7 +951,7 @@ async function loadLibrary(force = false, signal?: AbortSignal) {
   // The forced first snapshot establishes the music model before scene.load().
   // Hold ordinary polling until preparation finishes so data and 3D columns
   // cannot diverge while applyLibrary() intentionally skips an unready scene.
-  if (frameDisposed || ((!ready || document.hidden) && !force)) return;
+  if (frameDisposed || ((!ready || document.hidden || nativeHidden) && !force)) return;
   if (lightingDemo) {
     if (!libraryReceived || force) {
       demo = true;
@@ -970,11 +972,11 @@ async function loadLibrary(force = false, signal?: AbortSignal) {
   try {
     const next = await request<MusicLibrary>("/api/library", undefined,
       signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000));
-    if (frameDisposed || ((!ready || document.hidden) && !force)) return;
+    if (frameDisposed || ((!ready || document.hidden || nativeHidden) && !force)) return;
     apiAvailable = true;
     if (stateVersion === libraryStateVersion && !boot?.active) await receiveLibrary(next, force);
   } catch (error) {
-    if (frameDisposed || ((!ready || document.hidden) && !force)) return;
+    if (frameDisposed || ((!ready || document.hidden || nativeHidden) && !force)) return;
     apiAvailable = false;
     updateStatus();
     updateIntroductionStatus();
@@ -994,7 +996,7 @@ async function loadLibrary(force = false, signal?: AbortSignal) {
       library.introductions?.running ||
       library.credits?.running
       ? 1400
-      : 12000,
+      : unfocused ? 45000 : 12000,
   );
 }
 async function receiveLibrary(next: MusicLibrary, force = false) {
@@ -1294,6 +1296,7 @@ function select(index: number, navigation?: ArchiveNavigation, openAfter = prese
     return;
   }
   presentation.select({ index: wrap(index, records.length), navigation, route }, openAfter);
+  if (soundPage.open) wakeRenderer();
   syncAlbumNavigation();
 }
 /** Playback can reuse its open album; other targets take the archive route. */
@@ -2335,9 +2338,24 @@ const together = new ListenTogether(stage, player, notify, async (track, queue) 
 const songView = new MusicSongView($('#mini-playback-below'), seconds => player.seek(seconds), () => preferences.reduced, tab => together.show(tab === 'together'), () => preferences.pageTextMask);
 let equalizer = readEqualizer(read('rhine-equalizer', null));
 player.setEqualizer(equalizer);
-songView.mountEffects = (root, signal) => mountEqualizer(root, equalizer, settings => {
-  equalizer = settings; player.setEqualizer(settings); save('rhine-equalizer', settings);
-}, signal);
+songView.effectsEnabled = equalizer.enabled;
+const soundPage = mountEqualizer(stage, equalizer, () => player.spectrumSampleRate, settings => {
+  equalizer = settings;
+  songView.effectsEnabled = settings.enabled;
+  player.setEqualizer(settings);
+  save('rhine-equalizer', settings);
+}, open => {
+  playbackShortcuts.cancel();
+  songView.background = open || frameSuspended;
+  if (open) songView.setVisible(false);
+  else {
+    resetFrameTiming();
+    updateSongTransport();
+  }
+  visualizer.setHidden(songView.background);
+  player.setSpectrumEnabled(!songView.background && preferences.visualizer!.enabled, true);
+  wakeRenderer();
+});
 const visualizer = new MusicVisualizer(stage, target => player.readSpectrum(target), () => ({
   state: playerState, detail: mode === 'detail' && !playlistDetail && !!document.querySelector('#song-view'), blocked: !!panel || !!viewer?.isOpen, reduced: preferences.reduced, sampleRate: player.spectrumSampleRate,
 }));
@@ -2349,13 +2367,31 @@ const transportVolume = mountTransportVolume($('#transport-volume'), preferences
 });
 lyricSettingsPreview.bindControls(() => panel === 'settings');
 player.subscribe((state) => {
-  const previousTrack = playerState?.currentTrack;
-  const trackChanged = playerState?.currentTrack?.id !== state.currentTrack?.id;
+  const previous = playerState;
+  const previousTrack = previous?.currentTrack;
+  const trackChanged = previousTrack?.id !== state.currentTrack?.id;
   const followSearch = searchShelfActive && presentation.openingOrDetail && previousTrack &&
     records[navigationSelection()]?.album?.tracks[0]?.id === previousTrack.id &&
     queueEntryKey(previousTrack) !== queueEntryKey(state.currentTrack);
   playerState = state;
   together.observe(state);
+  // Audio progress still drives taskbar lyrics while the main view is asleep.
+  // Track and queue changes continue through the normal navigation path.
+  if (previous && previous.currentTrack === state.currentTrack && previous.queue === state.queue &&
+      previous.transport === state.transport && previous.playing === state.playing && previous.loading === state.loading &&
+      previous.currentTime !== state.currentTime && previous.duration === state.duration &&
+      previous.backend === state.backend && previous.volume === state.volume && previous.playbackMode === state.playbackMode &&
+      previous.error === state.error && previous.transitionWarning === state.transitionWarning) {
+    if (accountActive && playlistPlaybackId && !browseLibraryDuringPlayback && accountView && !playlistDetail &&
+        state.currentTrack?.id !== followedPlaylistTrack) followPlaylistPlayback(state);
+    if (songView.background) songView.updateBackground(state);
+    else {
+      $(".minimal-transport").dataset.position = String(state.currentTime);
+      songView.update(state, mode === 'detail' && !playlistDetail && !!document.querySelector('#song-view'));
+      if (panel === 'settings') lyricSettingsPreview.refresh();
+    }
+    return;
+  }
   overviewUI.setPlayback(state.currentTrack?.id || '', state.playing, state.loading);
   const transport = $(".minimal-transport");
   transport.dataset.backend = state.backend;
@@ -2493,6 +2529,7 @@ function closePanel(after?: () => void) {
 }
 let settingsCategory: SettingsCategory = "local";
 function openPanel(next: Panel) {
+  if (soundPage.open) soundPage.close();
   disposeKeybindingEditor?.(); disposeKeybindingEditor = undefined;
   disposeVisualizerColor?.(); disposeVisualizerColor = undefined;
   playbackShortcuts.cancel();
@@ -2968,6 +3005,8 @@ document.addEventListener("click", (e) => {
     return;
   }
   const action = target.dataset.action;
+  if (action === 'equalizer') { soundPage.show(); return; }
+  if (soundPage.open && action === 'locate-playing') soundPage.close();
   if (action === 'search-return') { void returnFromSearch().catch(error => notify(String(error))); return; }
   if (action === 'toggle-taskbar-lyrics') {
     preferences.taskbarLyrics = !preferences.taskbarLyrics; savePrefs();
@@ -3503,12 +3542,16 @@ document.addEventListener('keyup', event => playbackShortcuts.keyup(event));
 window.addEventListener('blur', () => playbackShortcuts.cancel());
 document.addEventListener('visibilitychange', () => { if (document.hidden) playbackShortcuts.cancel(); });
 // Capture before native button activation and song-bar arrow handling.
-document.addEventListener('keydown', event => { playbackShortcuts.keydown(event); }, { capture: true });
+document.addEventListener('keydown', event => { if (!soundPage.open) playbackShortcuts.keydown(event); }, { capture: true });
 
 document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented) return;
   if (boot?.active) return;
   if (viewer?.isOpen) return;
+  if (soundPage.open) {
+    if (e.key === 'Escape') { e.preventDefault(); soundPage.close(); }
+    return;
+  }
   if (e.key === "Escape") {
     playbackShortcuts.cancel();
     playlistOverviewRequested = false;
@@ -3577,12 +3620,12 @@ document.addEventListener("keydown", (e) => {
 
 let lastFrame: number | undefined;
 let frameCount = 0, frameHandle = 0;
-let frameDisposed = false, frameSuspended = false;
-let nativeHidden = false;
+
 const renderScheduler = new RenderScheduler();
 for (const event of ["pointerdown", "wheel", "keydown"] as const)
   document.addEventListener(event, () => {
     const now = performance.now(); renderScheduler.wake(now);
+    if (unfocused && !soundPage.open) wakeRenderer();
     if (event === "wheel") scene?.noteWheelInteraction(now); else scene?.noteUserInteraction(now);
   }, { passive: true, capture: event === "wheel" });
 document.addEventListener("pointermove", event => {
@@ -3593,9 +3636,27 @@ const startup = new MusicStartup();
 const frameQuery = new URLSearchParams(location.search);
 const useRenderScheduler = (isDesktop() || frameQuery.get('scheduler') === '1') && frameQuery.get('render') !== 'reference';
 let textMotionTime = 0, textMotionLastFrame: number | undefined;
+let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
+let unfocused = !document.hasFocus();
+function wakeRenderer() {
+  clearTimeout(backgroundTimer);
+  if (ready && !frameSuspended && !frameDisposed && !frameHandle) frameHandle = requestAnimationFrame(frame);
+}
+function focusChanged(focused: boolean) {
+  if (unfocused === !focused) return;
+  unfocused = !focused;
+  visualizer.setBackground(unfocused);
+  songView.setLowPower(unfocused);
+  wakeRenderer();
+}
+visualizer.setBackground(unfocused);
+songView.setLowPower(unfocused);
+window.addEventListener('focus', () => focusChanged(true));
+window.addEventListener('blur', () => focusChanged(false));
 function frame(ms: number) {
   frameHandle = 0;
   if (frameDisposed || frameSuspended) return;
+  if (soundPage.open && presentation.phase === 'detail' && !scene?.musicRenderTransitioning) return;
   if (!renderScheduler.shouldRender(ms, Boolean(boot?.active || viewer?.isOpen || scene?.musicRenderTransitioning),
     useRenderScheduler, preferences.frameLimit)) {
     frameHandle = requestAnimationFrame(frame); return;
@@ -3630,7 +3691,7 @@ function frame(ms: number) {
     const cameraPhase = scene.musicPresentationPhase;
     if (stage.dataset.cameraPhase !== cameraPhase) stage.dataset.cameraPhase = cameraPhase;
     if (playlistDetail) playlistDecryption.update(textMotionTime, undefined, preferences.reduced || !preferences.pageTextMask, !panel && !$('#music-detail').hidden);
-    const detailTextVisible = phase === 'detail' &&
+    const detailTextVisible = !soundPage.open && phase === 'detail' &&
       $("#music-detail").dataset.transition === 'open' && !viewer?.isOpen && !panel;
     songView.setVisible(detailTextVisible);
     if (presentation.phase === "detail") {
@@ -3674,7 +3735,9 @@ function frame(ms: number) {
   } else {
     resetFrameTiming();
   }
-  frameHandle = requestAnimationFrame(frame);
+  if (unfocused && !boot?.active && !scene?.musicRenderTransitioning && !viewer?.isOpen) {
+    backgroundTimer = setTimeout(wakeRenderer, playerState.playing ? 48 : 110);
+  } else frameHandle = requestAnimationFrame(frame);
 }
 function resetFrameTiming() {
   renderScheduler.reset();
@@ -3686,6 +3749,11 @@ function resetFrameTiming() {
 }
 let releaseBuffersTimer: ReturnType<typeof setTimeout> | undefined;
 function suspendPage() {
+  if (frameSuspended && !frameDisposed) return;
+  clearTimeout(backgroundTimer);
+  songView.background = true;
+  player.setBackground(true);
+  player.setSpectrumEnabled(false);
   clearTimeout(releaseBuffersTimer);
   if (!frameDisposed) releaseBuffersTimer = setTimeout(() => {
     if (frameSuspended) scene?.releaseIdleBuffers();
@@ -3703,11 +3771,16 @@ function suspendPage() {
 function resumePage() {
   effects.setHidden(document.hidden || nativeHidden);
   loadingOpening?.setHidden(document.hidden || nativeHidden);
-  visualizer.setHidden(document.hidden || nativeHidden);
+  visualizer.setHidden(document.hidden || nativeHidden || soundPage.open);
   if (frameDisposed || document.hidden || nativeHidden || !frameSuspended) return;
   clearTimeout(releaseBuffersTimer);
   scene?.restoreIdleBuffers();
   frameSuspended = false;
+  songView.background = soundPage.open;
+  player.setBackground(false);
+  player.setSpectrumEnabled(!soundPage.open && preferences.visualizer!.enabled, true);
+  $(".minimal-transport").dataset.position = String(playerState.currentTime);
+  updateSongTransport();
   resetFrameTiming();
   if (ready && !frameHandle) frameHandle = requestAnimationFrame(frame);
   if (ready) void loadLibrary();
@@ -3745,7 +3818,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) suspendPage(); else resumePage();
 });
 window.addEventListener("rhine-desktop-visibility", event => {
-  nativeHidden = (event as CustomEvent<{ hidden: boolean }>).detail.hidden;
+  const { hidden, focused } = (event as CustomEvent<{ hidden: boolean; focused?: boolean }>).detail;
+  if (focused !== undefined) focusChanged(focused);
+  if (nativeHidden === hidden) return;
+  nativeHidden = hidden;
   if (nativeHidden) suspendPage(); else resumePage();
 });
 window.addEventListener("pagehide", (event) => {
@@ -3898,7 +3974,8 @@ async function start() {
     startup.complete();
     $("#music-loading").remove();
     if (isDesktop()) setTimeout(() => void checkForUpdates(displayVersion, true), 1600);
-    if (!document.hidden && !nativeHidden && !frameDisposed) {
+    if (document.hidden || nativeHidden) suspendPage();
+    else if (!frameDisposed) {
       frameSuspended = false;
       resetFrameTiming();
       frameHandle = requestAnimationFrame(frame);

@@ -16,6 +16,7 @@ export class AmlLyricSurface {
   private playing = false;
   private disposed = false;
   private visible = false;
+  lowPower = false;
   private reducedMotion = false;
   private documentKey = "";
   private seekTimes: number[] = [];
@@ -143,7 +144,8 @@ export class AmlLyricSurface {
     const tick = (now: number) => {
       this.frame = 0;
       if (this.disposed || !this.canRender()) return;
-      if (now - this.lastFrame < 1000 / 60 - 1) { this.frame = requestAnimationFrame(tick); return; }
+      const rate = this.lowPower ? 24 : 60;
+      if (now - this.lastFrame < 1000 / rate - 1) { this.frame = requestAnimationFrame(tick); return; }
       const delta = Math.min(100, Math.max(0, now - this.lastFrame));
       this.lastFrame = now;
       if (this.playing) this.player.setCurrentTime(this.currentTime(now) * 1000);

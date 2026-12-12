@@ -79,6 +79,34 @@ await page.route('**/api/**',async route=>{
     p.includes('/lyric')?{original:fixtureLyrics}:{};
   await route.fulfill({json}).catch(()=>{});
 });
+async function checkEqualizer() {
+  const button = page.locator('.song-eq-button');
+  const modeButton = await page.locator('.lyric-playback-mode').boundingBox();
+  const effectsButton = await button.boundingBox();
+  assert.ok(Math.abs(modeButton.y - effectsButton.y) < 1 && effectsButton.x > modeButton.x + 100);
+  await button.click();
+  const effects = page.locator('#song-eq-panel');
+  await effects.getByText('WH-1000XM6', {exact:true}).first().click();
+  assert.equal(await effects.locator('[role=switch]').getAttribute('aria-checked'),'true');
+  assert.equal(await effects.locator('[data-band]').count(),10);
+  const curve = await effects.locator('.eq-curve').getAttribute('d');
+  await page.screenshot({path:output+'/equalizer.png'});
+  const band = effects.locator('[data-band="3"]');
+  await band.press('ArrowUp');
+  assert.equal(await band.inputValue(), '-1');
+  assert.notEqual(await effects.locator('.eq-curve').getAttribute('d'),curve);
+  await effects.locator('[data-preset="0"]').click();
+  await effects.locator('[data-preset="-1"]').click();
+  assert.equal(await band.inputValue(),'-1');
+  await effects.locator('[role=switch]').click();
+  await page.keyboard.press('Escape');
+  await effects.waitFor({state:'hidden'});
+  await button.click();
+  assert.equal(await effects.locator('[role=switch]').getAttribute('aria-checked'),'false');
+  await effects.locator('.eq-back').click();
+  await button.waitFor({state:'visible'});
+}
+
 async function checkPlaybackRegression() {
   const title = page.locator('#album-detail-content > h1');
   await page.locator('.open-album').click();
@@ -117,18 +145,10 @@ async function checkPlaybackRegression() {
   await page.waitForFunction(() => document.querySelector('#song-view')?.dataset.song === window.rhineMusic.player.currentTrack.id &&
     window.rhineMusic.selectedAlbum?.tracks[0]?.id === window.rhineMusic.player.currentTrack.id);
   console.log('Search replacement ended and detail resumed the original shuffled queue', await title.innerText());
-  await page.locator('.song-eq-button').click();
-  const effects = page.locator('#song-eq-panel');
-  await effects.locator('select').selectOption({label:'WH-1000XM6 · 清晰'});
-  assert.ok(await effects.locator('[type=checkbox]').isChecked());
-  const modeButton = await page.locator('.lyric-playback-mode').boundingBox();
-  const effectsButton = await page.locator('.song-eq-button').boundingBox();
-  assert.ok(Math.abs(modeButton.y - effectsButton.y) < 1 && effectsButton.x > modeButton.x + 100);
   await page.waitForFunction(() => window.rhineMusic.presentation.cameraReady);
   await page.locator('#album-detail-content h1 .document-redaction-window').waitFor({state:'detached'});
-  await page.screenshot({path:output+'/search-follow-equalizer.png'});
-  await effects.locator('select').press('Escape');
-  await effects.waitFor({state:'hidden'});
+  await page.screenshot({path:output+'/search-follow.png'});
+  await checkEqualizer();
   assert.match(await page.locator('.music-back').innerText(), /返回之前的位置/);
   await page.locator('.music-back').click();
   await page.waitForFunction(() => !!window.rhineMusic.selectedAlbum?.playlistCell);

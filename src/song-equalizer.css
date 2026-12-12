@@ -1,0 +1,85 @@
+#song-eq-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: linear-gradient(118deg, var(--surface), var(--page-bg) 80%);
+  color: var(--ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(110px, 16vh, 185px) var(--music-content-left) 32px;
+  font-variant-numeric: tabular-nums;
+  --eq-label: color-mix(in srgb, var(--ink) 32%, var(--muted));
+}
+.music-app.eq-open :is(#music-detail,#music-browse,.music-bottomline,.music-vignette,#three-scene) { visibility: hidden; }
+#song-eq-panel :is(button,input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.eq-layout {
+  display: grid;
+  grid-template-columns: clamp(210px, 21vw, 320px) minmax(0,1fr);
+  gap: clamp(32px, 5vw, 92px);
+  max-width: 1560px;
+  min-height: min(74vh, 840px);
+  margin: 0 auto;
+}
+.eq-presets { border-right: 1px solid var(--line); padding-right: clamp(16px,2.4vw,48px); }
+.eq-presets h2 { font-size: 12px; color: var(--eq-label); letter-spacing: .1em; margin: clamp(16px,3vh,36px) 0 8px; }
+.eq-presets button { width: 100%; min-height: clamp(34px,5vh,52px); display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 12px; font-size: clamp(13px,1vw,16px); border-radius: 4px; }
+.eq-presets button.eq-back { padding-left: 0; font-size: 16px; font-weight: 600; width: auto; }
+.eq-presets button[aria-pressed=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 2px 0 var(--accent); }
+.eq-presets button:hover, .eq-console button:hover { color: var(--accent); }
+.eq-presets button svg { width: 44px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; opacity: .7; }
+.eq-console { display: grid; grid-template-rows: auto minmax(110px,1fr) minmax(155px,1.15fr) auto; gap: clamp(20px,3.8vh,48px); }
+.eq-console header, .eq-console footer, .eq-console footer label, .eq-toggle { display: flex; align-items: center; gap: 16px; }
+.eq-console header h1 { margin: 0; font-size: clamp(26px,2.1vw,38px); }
+.eq-current { color: var(--eq-label); font-size: 14px; }
+.eq-console button { min-height: 36px; font-size: 14px; font-weight: 600; }
+.eq-console .eq-reset { margin-left: auto; border-right: 1px solid var(--line); padding-right: 18px; }
+.eq-toggle { gap: 10px; }
+.eq-toggle i { width: 38px; height: 21px; padding: 3px; background: var(--muted); border-radius: 14px; }
+.eq-toggle i::after { content: ''; display: block; width: 15px; height: 15px; background: var(--page-bg); border-radius: 50%; }
+.eq-toggle[aria-checked=true] i { background: var(--accent); }
+.eq-toggle[aria-checked=true] i::after { transform: translateX(17px); }
+.eq-graph, .eq-controls { position: relative; margin-left: 47px; color: var(--accent); }
+.eq-graph svg { position: absolute; width: 100%; height: 100%; overflow: hidden; }
+.eq-grid, .eq-curve { fill: none; stroke: var(--line); vector-effect: non-scaling-stroke; }
+.eq-curve { stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.eq-graph i { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--page-bg); box-shadow: 0 0 0 2px currentColor; transform: translate(-50%,-50%); }
+.eq-graph i::after { content: ''; position: absolute; inset: -9px; cursor: ns-resize; touch-action: none; }
+.eq-graph i:hover, .eq-graph i:active { background: currentColor; }
+.eq-console:has(.eq-toggle[aria-checked=false]) .eq-graph { color: var(--muted); }
+.eq-console footer input { appearance: none; height: 4px; background: var(--line); border-radius: 2px; }
+.eq-console footer input::-webkit-slider-thumb { appearance: none; width: 10px; height: 18px; background: var(--ink); border-radius: 2px; }
+.eq-scale { position: absolute; inset: -7px calc(100% + 10px) -7px auto; display: flex; flex-direction: column; justify-content: space-between; text-align: right; white-space: nowrap; color: var(--eq-label); font-size: 11px; line-height: 14px; }
+.eq-controls small { position: absolute; left: -34px; bottom: 1px; color: var(--eq-label); font-size: 12px; }
+.eq-bands { display: grid; grid-template-columns: repeat(10,1fr); height: 100%; }
+.eq-band { display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 9px; font-size: clamp(12px,1vw,15px); color: var(--ink); }
+.eq-band output { color: var(--eq-label); }
+.eq-band:focus-within output, .eq-band:hover output { color: var(--accent); }
+.eq-band input { writing-mode: vertical-lr; direction: rtl; appearance: none; height: 100%; width: 32px; min-height: 84px; margin: 0; background: linear-gradient(var(--line),var(--line)) center / 24px 1px no-repeat; }
+.eq-band input::-webkit-slider-runnable-track { width: 4px; border-radius: 2px; background: linear-gradient(to top, var(--line) var(--from),var(--accent) var(--from) var(--to),var(--line) var(--to)); }
+.eq-band input::-webkit-slider-thumb { appearance: none; background: var(--ink); width: 22px; height: 10px; border-radius: 2px; margin-left: -9px; box-shadow: 0 1px 5px #0003; }
+.eq-band input:active::-webkit-slider-thumb { background: var(--accent); }
+.eq-console footer { flex-wrap: wrap; border-top: 1px solid var(--line); justify-content: space-between; padding-top: 18px; font-size: 13px; color: var(--eq-label); }
+.eq-console footer output { color: var(--ink); min-width: 60px; margin-left: 4px; }
+.eq-console footer input { width: clamp(85px,14vw,245px); }
+@media (max-height: 660px) {
+  #song-eq-panel { padding-top: 88px; padding-bottom: 10px; }
+  .eq-presets h2 { margin: 8px 0 3px; }
+  .eq-presets button { min-height: 32px; }
+  .eq-console { gap: 16px; }
+}
+@media (max-width: 950px) {
+  .eq-layout { grid-template-columns: 170px minmax(0,1fr); gap: 18px; }
+  .eq-presets button svg { width: 32px; }
+  .eq-presets button { padding: 0 6px; }
+  .eq-console header, .eq-console footer, .eq-console footer label { gap: 8px; }
+  .eq-current { display:none; }
+}
+@media (max-width: 760px) {
+  .eq-layout { display: block; }
+  .eq-presets { display: flex; gap: 6px; align-items: center; overflow-x: auto; border: 0; margin-bottom: 16px; }
+  .eq-presets h2, .eq-presets button svg { display: none; }
+  .eq-presets button { flex: 0 0 auto; width: auto; }
+  .eq-graph,.eq-controls { margin-left: 34px; }
+  .eq-band input { width: 22px; }
+  .eq-band { font-size: 11px; }
+}

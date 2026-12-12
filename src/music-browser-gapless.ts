@@ -59,6 +59,12 @@ export class BrowserGaplessPlayer {
   private playbackRate = 1;
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
+  private background = false;
+  setBackground(hidden: boolean) {
+    if (this.background === hidden) return;
+    this.background = hidden;
+    if (!hidden && this.playing) this.poll();
+  }
   private decodeTail: Promise<unknown> = Promise.resolve();
   private callbacks: GaplessCallbacks;
 
@@ -207,7 +213,7 @@ export class BrowserGaplessPlayer {
     this.sync();
     if (this.current && this.playing) {
       this.callbacks.progress(this.current.track, this.position, this.current.buffer.duration);
-      this.timer = setTimeout(() => this.poll(), 100);
+      this.timer = setTimeout(() => this.poll(), this.background ? 250 : 100);
     }
   }
 

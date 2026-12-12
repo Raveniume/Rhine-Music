@@ -88,6 +88,11 @@ const uniqueTracks = uniqueQueue;
 export class MusicPlayer {
   private readonly spectrum = new MusicSpectrum();
   private spectrumEnabled = false;
+  private background = false;
+  setBackground(hidden: boolean) {
+    this.background = hidden;
+    this.gapless?.setBackground(hidden);
+  }
   private equalizer = readEqualizer();
   setEqualizer(settings: EqualizerSettings) {
     this.equalizer = settings;
@@ -1175,6 +1180,7 @@ export class MusicPlayer {
           this.transport = "paused"; this.emit();
         },
       });
+      this.gapless.setBackground(this.background);
       this.gapless.volume(this.value.volume);
       this.gapless.setPlaybackRate(this.value.playbackRate);
       // resume() is invoked in this synchronous gesture turn, before any await.
