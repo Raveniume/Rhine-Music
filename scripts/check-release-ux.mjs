@@ -6,8 +6,9 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 const desktop=process.env.RHINE_DESKTOP_EXE;
+const artistRegression = process.argv.includes('--artist-regression');
 const playbackRegression = process.argv.includes('--playback-regression');
-const output = playbackRegression ? 'artifacts/playback-regression' : desktop ? 'artifacts/current-native-ux' : 'artifacts/current-ux';
+const output = artistRegression ? 'artifacts/artist-qa' : playbackRegression ? 'artifacts/playback-regression' : desktop ? 'artifacts/current-native-ux' : 'artifacts/current-ux';
 await fs.mkdir(output, {recursive:true});
 let server,browser,page,child;
 async function recordTransition(name = 'playlist-transition') {
@@ -53,7 +54,7 @@ if (playbackRegression) page.on('console', m => {if (m.type()==='error') console
 page.on('pageerror',e=>errors.push(e.stack));
 await page.addInitScript(()=>{localStorage.setItem('rhine-music-preferences',JSON.stringify({startupOpening:true,reduced:false,sfx:false,theme:'night',quality:'performance'}));});
 const silence=Buffer.alloc(44+8000*2*(playbackRegression ? 12 : 180));silence.write('RIFF');silence.writeUInt32LE(silence.length-8,4);silence.write('WAVEfmt ',8);silence.writeUInt32LE(16,16);silence.writeUInt16LE(1,20);silence.writeUInt16LE(1,22);silence.writeUInt32LE(8000,24);silence.writeUInt32LE(16000,28);silence.writeUInt16LE(2,32);silence.writeUInt16LE(16,34);silence.write('data',36);silence.writeUInt32LE(silence.length-44,40);
-const tracks = Array.from({length:120},(_,i)=>({id:`netease-${1000+i}`,title:`合成曲目 ${String(i+1).padStart(3,'0')}`,artist:'测试歌手 / 合作歌手',albumId:`album-${i}`,duration:180,format:'在线音频',browserPlayable:true,onlineSource:{provider:'netease',id:String(1000+i),albumTitle:'合成专辑'}}));
+const tracks = Array.from({length:120},(_,i)=>({id:`netease-${1000+i}`,title:`合成曲目 ${String(i+1).padStart(3,'0')}`,artist:'测试歌手 / 合作歌手',albumId:`album-${i}`,duration:180,format:'在线音频',browserPlayable:true,onlineSource:{provider:'netease',artists:[{name:'测试歌手',id:'101'},{name:'合作歌手',id:'102'}],id:String(1000+i),albumTitle:'合成专辑'}}));
 const fixtureLyrics = Array.from({length:20},(_,i)=>`[00:${String(i*3).padStart(2,'0')}.00]合成歌词第 ${i+1} 行 · 用于检查底部渐隐`).join('\n');
 const wordLyrics = Array.from({length:20},(_,i)=>{
   const text=['夜色慢慢落在窗前','风带着旋律经过身边','把每个字唱给你听','这一刻让音乐缓缓流动'][i%4];
@@ -69,6 +70,11 @@ await page.route('**/api/**',async route=>{
   if(p.includes('/456/') && p.endsWith('/tracks')) { await delayedPage; await route.fulfill({json:{tracks:tracks.slice(0,12),total:12}}).catch(()=>{});return; }
   if(p==='/api/fixture.wav'){await route.fulfill({contentType:'audio/wav',body:silence});return;}
   const offset=Number(url.searchParams.get('offset')) || 0;
+  if (p.includes('/artists/')) {
+    assert.match(p,/^\/api\/online\/netease\/artists\/10[12]\/songs$/);
+    await route.fulfill({json:{tracks:tracks.slice(offset,offset+40),offset,limit:40,total:120,hasMore:offset<80}});
+    return;
+  }
   const json=p.endsWith('/search')?{provider:'netease',query:'fixture',tracks:searchTracks.slice(offset,offset+20),offset,limit:20,total:40,hasMore:offset===0}:p.includes('/prepare/')?{audioUrl:url.origin+'/api/fixture.wav',duration:180}:p==='/api/library'?{version:1,albums:[],genres:[],roots:[],scan:{running:false},onlineEnabled:true}:
     p==='/api/audio/capabilities'?{decoderAvailable:false,nativeAvailable:false,devices:[]}:
     p.endsWith('/auth/status')?{loggedIn:p.includes('/netease/'),profile:{nickname:'合成测试用户',userId:'12345'}}:
@@ -194,6 +200,55 @@ async function checkPlaybackRegression() {
     (window.rhineMusic.player.currentTrack.id !== before.id || window.rhineMusic.player.currentTime > before.time), before);
   assert.deepEqual(errors, []);
   console.log('Passed playlist breadcrumb, search and background buffers', {size, minimizedSize});
+}
+async function checkArtist() {
+  const credits=page.locator('#selection-artist .artist-link');
+  assert.deepEqual(await credits.allTextContents(),['测试歌手','合作歌手']);
+  const open=page.locator('.artist-scrim[data-transition=open]');
+  const scroller=page.locator('.artist-scroll');
+  const rows=page.locator('.artist-song');
+  const stopRecording=process.env.RHINE_RECORD_ARTIST ? await recordTransition('artist-entry') : undefined;
+  await credits.last().click();
+  await open.waitFor();
+  await rows.first().waitFor();
+  assert.equal(await open.locator('h2').innerText(),'合作歌手');
+  assert.equal(await open.locator('.artist-count').innerText(),'120 首');
+  await page.waitForTimeout(350);
+  await page.screenshot({path:output+'/artist.png'});
+  await stopRecording?.();
+  await page.keyboard.press('Escape');
+  await open.waitFor({state:'detached'});
+  await credits.first().click();
+  await open.waitFor();
+  assert.equal(await open.locator('h2').innerText(),'测试歌手');
+  await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
+  await page.locator('[data-artist-index="40"]').waitFor({state:'attached'});
+  assert.ok(await rows.count()<35);
+  await scroller.evaluate(el=>el.scrollTop=52*40);
+  await page.locator('[data-artist-index="41"]').click();
+  await page.locator('[data-action="artist-source"]').waitFor();
+  await page.waitForFunction(()=>document.querySelector('#music-detail')?.dataset.transition==='open');
+  await page.waitForTimeout(1000);
+  assert.match(await page.locator('#album-detail-content h1').innerText(),/042/);
+  assert.equal(await page.locator('.detail-artist .artist-link').count(),2);
+  await page.screenshot({path:output+'/detail.png'});
+  await page.locator('[data-action="artist-source"]').click();
+  await open.waitFor();
+  assert.ok(await scroller.evaluate(el=>el.scrollTop>=52*39));
+  assert.equal(await page.locator('.artist-song[aria-current=true]').getAttribute('data-artist-index'),'41');
+  await page.locator('.artist-back').click();
+  await open.waitFor({state:'detached'});
+  await page.locator('[data-action="playing-next"]').click();
+  await page.waitForFunction(()=>window.rhineMusic.player.currentTrack?.id==='netease-1042' && document.querySelector('#album-detail-content h1')?.textContent.includes('043'));
+  await page.locator('.detail-artist .artist-link').last().click();
+  await open.waitFor();
+  assert.equal(await open.locator('h2').innerText(),'合作歌手');
+  await page.keyboard.press('Escape');
+  await page.locator('.artist-scrim').waitFor({state:'detached'});
+  await page.evaluate(()=>{document.querySelector('.detail-artist .artist-link').click();document.querySelector('.artist-back').click();});
+  await page.locator('.artist-scrim').waitFor({state:'detached'});
+  assert.deepEqual(errors,[]);
+  console.log('Artist navigation, virtual paging, playback, source and back passed.');
 }
 async function checkReleaseUX() {
   if (desktop) {
@@ -492,7 +547,7 @@ async function checkReleaseUX() {
   console.log(JSON.stringify({passed:true,sizes:report.sizes.length,wheelFrames:frames.length,playlistEntrances:true}));
 }
 try {
-  if(desktop)await page.reload();else await page.goto(server.resolvedUrls.local[0]);
+  if(desktop)await page.reload();else await page.goto(server.resolvedUrls.local[0]+(artistRegression?'?scheduler=1':''));
   await page.locator('.music-app').waitFor();
   if(desktop) await page.evaluate(()=>window.__TAURI__.core.invoke('desktop_tray_action',{action:'show'}));
   await page.evaluate(()=>document.addEventListener('click',()=>{
@@ -507,7 +562,8 @@ try {
   await page.waitForFunction(()=>document.querySelector('.music-app').dataset.musicBoot==='done');
   await page.locator('.open-album').waitFor({state:'visible'});
   await page.waitForTimeout(1500);
-  if (playbackRegression) await checkPlaybackRegression();
+  if (artistRegression) await checkArtist();
+  else if (playbackRegression) await checkPlaybackRegression();
   else await checkReleaseUX();
 } catch(error) {await page.screenshot({path:`${output}/failure.png`});console.error(errors);console.error(await page.evaluate(()=>({stage:document.querySelector('.music-app')?.dataset,stats:window.rhineMusic?.stats(),presentation:window.rhineMusic?.presentation?.phase})));throw error;}
 finally {releaseDelayed();await browser.close();await server?.close();child?.kill();}

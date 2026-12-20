@@ -77,6 +77,8 @@ import type {
 import { demoAlbums, demoGenres } from "./demo-library";
 import { escapeHtml as esc } from "./html";
 import { albumTitleMarkup, setupMusicTitleLayout } from "./music-title";
+import { ArtistSongs, artistLinks } from "./music-artist";
+import { followMusicMotionSpeed } from "./music-motion-ui";
 import { setupMusicTextMotion } from "./music-text-motion";
 import { setupTransportTitle } from "./music-transport-title";
 import { setupMusicTicks } from "./music-ticks";
@@ -110,7 +112,7 @@ let lightingControls: LightingLabController | undefined;
 let motionControls: ReturnType<typeof setupMotionLab> | undefined;
 
 type Theme = "day" | "night";
-type Panel = "library" | "search" | "settings" | "netease-login" | "playlists" | null;
+type Panel = "artist" | "library" | "search" | "settings" | "netease-login" | "playlists" | null;
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
 const svg = (path: string) =>
@@ -481,6 +483,7 @@ const playlistSongBars = setupPlaylistSongBars($('#playlist-song-bars'), {
   },
 });
 let selectionInitialized = false;
+let selectedCredits = "", creditMotion: Animation | undefined;
 const selectionMotionEnabled = () =>
   ready &&
   !boot?.active &&
@@ -1193,6 +1196,15 @@ function updateSelection(navigation?: ArchiveNavigation) {
   titleMotion.update(selectedTitle, false);
   titleMotion.setRapid(rapid);
   const animated = selectionInitialized && selectionMotionEnabled() && !rapid;
+  const credits = a.tracks.length ? artistLinks(a.artist, a.tracks[0]) : esc(a.artist);
+  if (credits !== selectedCredits) {
+    const artist = $('#selection-artist');
+    artist.innerHTML = selectedCredits = credits;
+    creditMotion?.cancel();
+    if (animated) creditMotion = followMusicMotionSpeed(artist.animate([
+      { opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }
+    ], { duration: 280, easing: 'cubic-bezier(.22,1,.36,1)' }));
+  }
   selectionInitialized = true;
   textMotion.update(
     {
@@ -1206,7 +1218,6 @@ function updateSelection(navigation?: ArchiveNavigation) {
       format: demo
         ? "DEMO"
         : [...new Set(a.tracks.map((t) => t.format).filter(format => format && format !== '在线音频'))].join(" / "),
-      artist: a.artist,
       meta: [
         a.playlistCell ? a.tracks[0]?.onlineSource?.albumTitle || musicPlatforms[activeProvider] : a.year ? String(a.year) : "年份未提供",
         a.playlistCell ? a.playlistCell.total ? `第 ${a.playlistCell.songIndex + 1} / ${a.playlistCell.total} 首` : '空歌单' : a.playback ? a.playback.songTitle : demo ? "演示封面" : `${a.tracks.length} 首曲目`,
@@ -1297,7 +1308,7 @@ function select(index: number, navigation?: ArchiveNavigation, openAfter = prese
     return;
   }
   presentation.select({ index: wrap(index, records.length), navigation, route }, openAfter);
-  if (soundPage.open) wakeRenderer();
+  if (soundPage.open || unfocused) wakeRenderer();
   syncAlbumNavigation();
 }
 /** Playback can reuse its open album; other targets take the archive route. */
@@ -1531,19 +1542,22 @@ function renderDetail() {
     scroll = sameAlbum ? article.scrollTop : 0;
   detailIdentity = a.id;
   const albumMarkup = `<div class="detail-overline"><span>ALBUM ${String(selected + 1).padStart(3, "0")}</span><div class="detail-album-navigation" role="group" aria-label="切换专辑"><button data-action="prev" aria-label="上一张专辑">↑ 上一张</button><button data-action="next" aria-label="下一张专辑">下一张 ↓</button></div></div>
-    <h1 title="${esc(a.title)}">${albumTitleMarkup(a.title)}</h1><p class="detail-artist">${esc(a.artist)}${a.offline ? '<span class="offline-badge">目录离线</span>' : ""}</p>
+    <h1 title="${esc(a.title)}">${albumTitleMarkup(a.title)}</h1><p class="detail-artist">${artistLinks(a.artist,a.tracks[0])}${a.offline ? '<span class="offline-badge">目录离线</span>' : ""}</p>
     <div class="album-facts">${fields.map(([name, value]) => `<div><small>${name}</small><span>${esc(String(value))}</span></div>`).join("")}</div>
     ${a.playlistCell ? "" : `<div class="music-tabs" role="tablist" aria-label="专辑信息"><button role="tab" id="tab-tracks" data-tab="tracks" tabindex="${activeTab === "tracks" ? 0 : -1}" aria-selected="${activeTab === "tracks"}" aria-controls="album-tab-content"><span>01</span> 歌单</button><button role="tab" id="tab-about" data-tab="about" tabindex="${activeTab === "about" ? 0 : -1}" aria-selected="${activeTab === "about"}" aria-controls="album-tab-content"><span>02</span> 专辑介绍</button><i class="music-tab-indicator" aria-hidden="true"></i></div>
     <div id="album-tab-content" role="tabpanel" aria-labelledby="tab-${activeTab}">${activeTab === "tracks" ? trackList(a, discs) : albumAbout(a)}</div>`}`;
   const songTitle = a.playback?.songTitle || a.title;
   const playlistRow = a.playlistCell ? playlistLibrary.playlists.findIndex(playlist => playlist.id === a.playlistCell?.playlistId) : -1;
   const search = searchOrigin(a);
-  const breadcrumb = search
+  const source = a.tracks[0]?.queueEntry?.origin ?? a.tracks[0]?.queueOrigin;
+  const breadcrumb = source?.type === 'artist'
+    ? `<button class="detail-breadcrumb" data-action="artist-source">歌手 / ${esc(source.name)} ↗</button>`
+    : search
     ? `<button class="detail-breadcrumb" data-action="reopen-search">${esc(musicPlatforms[search.provider])} / ${esc(search.name)} ↗</button>`
     : a.playlistCell && playlistRow >= 0
     ? `<button class="detail-breadcrumb" data-playlist-open="${playlistRow}">${esc(musicPlatforms[a.tracks[0]?.onlineSource?.provider || activeProvider] || '网易云音乐')} / ${esc(a.playlistCell.playlistName)} ↗</button>`
     : `<span>${esc(a.tracks[0]?.onlineSource ? musicPlatforms[a.tracks[0].onlineSource.provider] : 'LOCAL MUSIC')} / ${esc(a.playlistCell?.playlistName || a.tracks[0]?.onlineSource?.albumTitle || a.title)}</span>`;
-  article.innerHTML = songDetail ? `<div class="detail-overline">${breadcrumb}</div><h1 title="${esc(songTitle)}">${albumTitleMarkup(songTitle)}</h1><p class="detail-artist">${esc(a.tracks[0]?.artist || a.artist)}</p>${a.tracks.length ? songView.markup(a) : trackList(a, 1)}` : albumMarkup;
+  article.innerHTML = songDetail ? `<div class="detail-overline">${breadcrumb}</div><h1 title="${esc(songTitle)}">${albumTitleMarkup(songTitle)}</h1><p class="detail-artist">${artistLinks(a.tracks[0]?.artist || a.artist,a.tracks[0])}</p>${a.tracks.length ? songView.markup(a) : trackList(a, 1)}` : albumMarkup;
   article.scrollTop = scroll;
   syncAlbumNavigation();
   syncTabIndicator(false);
@@ -2013,6 +2027,12 @@ async function openPlaylistSongDetail(row: number, song: number) {
 const onlinePlaybackHistory: { playlist: string; song: number }[] = [];
 player.setQueueNavigator(async (direction, mode) => {
   if (together.active) return together.next(direction);
+  const current = player.navigationTrack;
+  if (current?.queueOrigin?.type === 'artist' && artistQueue?.artist === current.queueOrigin) {
+    if (direction > 0 && mode !== 'shuffle' && playerState.queue.at(-1)?.id === current.id)
+      return artistQueue.continueAfter(current.id);
+    return;
+  }
   const row = playlistLibrary.playlists.findIndex(playlist => playlist.id === playlistPlaybackId);
   const playlist = playlistLibrary.playlists[row];
   const anchor = player.navigationTrack;
@@ -2091,6 +2111,9 @@ function onlineAccountChanged(provider: MusicProvider, account: NeteaseAccount) 
   playlistLibrary.setProvider(provider); playlistLibrary.orderScope = nextKey; onlineSearch.setLogin(platformLogins[provider]);
   // An account change invalidates its search queue as well as private playlist pages.
   onlineSearch.clear();
+  if (panel === 'artist') closePanel();
+  artistQueue?.unmount();
+  artistPage = artistQueue = undefined;
   followedPlaylistTrack = undefined; playlistPlaybackId = undefined; playbackVisualKey = ''; queueView = false; queueActivated = false; searchShelfActive = false; queueSource = undefined; queueReturn = undefined; searchShelves.clear(); searchShelf = undefined; searchReturn = undefined; player.clearQueue();
   if (accountActive) {
     accountView = true; followedPlaylistTrack = undefined;
@@ -2233,9 +2256,37 @@ async function showSearchShelf(source: SearchShelf, index = 0) {
   }).catch(error => notify(`搜索视图未能更新：${(error as Error).message}`));
   await playbackVisualTask;
 }
+let artistPage: ArtistSongs | undefined, artistQueue: ArtistSongs | undefined;
+let artistOpener: HTMLElement | undefined;
+function openArtist(artist: Extract<PlaybackOrigin,{type:'artist'}>) {
+  artistOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  if (artistQueue?.artist === artist) artistPage = artistQueue;
+  const last = artistPage?.artist;
+  if (!last || !artist.provider || last.name !== artist.name || last.id !== artist.id || last.provider !== artist.provider) {
+    artistPage?.unmount();
+    artistPage = new ArtistSongs(artist, demo ? demoAlbums : library.albums);
+  }
+  openPanel('artist');
+}
+function playArtistTrack(index: number) {
+  const source = artistPage, track = source?.tracks[index];
+  if (!source || !track || panelClosing) return;
+  if (together.active && track.onlineSource?.provider !== 'netease') { notify('一起听期间请使用网易云歌曲。'); return; }
+  queueActivated = true;
+  playlistPlaybackId = followedPlaylistTrack = undefined;
+  playlistPlayEpoch++;
+  artistQueue = source;
+  queueSource = source.artist;
+  browseLibraryDuringPlayback = true;
+  void player.play(track.id, source.tracks);
+  closePanel(() => {
+    if (playerState.currentTrack?.id === track.id) void locatePlayingTrack();
+  });
+}
 async function openQueueSource() {
   const track = currentAlbum()?.tracks[0] ?? playerState.currentTrack;
   const origin = track?.queueEntry?.origin ?? track?.queueOrigin ?? (searchShelfActive && searchShelf ? { type: 'search' as const, name: searchShelf.name, provider: searchShelf.provider, offset: searchShelf.offset } : queueSource);
+  if (origin?.type === 'artist') return openArtist(origin);
   queueReturn = undefined;
   if (origin?.type === 'playlist' && accountActive && origin.provider === activeProvider) {
     queueView = false; searchShelfActive = false; browseLibraryDuringPlayback = true; playbackVisualGeneration++;
@@ -2454,7 +2505,10 @@ player.subscribe((state) => {
   if (state.transitionWarning && state.transitionWarning !== lastTransitionWarning && !state.error)
     notify(state.transitionWarning);
   lastTransitionWarning = state.transitionWarning || "";
-  if (trackChanged) updatePlayingRows();
+  if (trackChanged) {
+    updatePlayingRows();
+    artistPage?.setCurrent(state.currentTrack?.id ?? '');
+  }
   updateSongTransport();
   lyricSettingsPreview.refresh();
   onlineSearch.setPlayback(state.currentTrack?.id, state.playing, state.loading);
@@ -2540,10 +2594,14 @@ function closePanel(after?: () => void) {
     after?.();
     return;
   }
+  if (panelClosing && !after) return;
   pendingPanelAfter = after;
   if (panelClosing) return;
+  if (panel === 'artist') artistPage?.unmount();
   panelClosing = true;
   panelTransition?.hide(preferences.reduced, () => {
+    const restore = panel === 'artist' ? artistOpener : undefined;
+    artistOpener = undefined;
     panel = null;
     updateQueueControls();
     visualizer.refresh();
@@ -2566,6 +2624,7 @@ function closePanel(after?: () => void) {
     stage.querySelectorAll<HTMLElement>(".lighting-lab").forEach((debugPanel) => { debugPanel.inert = false; });
     const next = pendingPanelAfter;
     pendingPanelAfter = undefined;
+    if (!next && restore?.isConnected) restore.focus({preventScroll:true});
     next?.();
   });
 }
@@ -2583,6 +2642,7 @@ function openPanel(next: Panel) {
   panelTransition?.dispose();
   pendingPanelAfter = undefined;
   panelClosing = false;
+  if (panel === 'artist') artistPage?.unmount();
   panel = next;
   updateQueueControls();
   visualizer.refresh();
@@ -2590,6 +2650,7 @@ function openPanel(next: Panel) {
   $<HTMLButtonElement>('[data-action="overview"]').inert = true;
   stage.querySelectorAll<HTMLElement>(".lighting-lab").forEach((debugPanel) => { debugPanel.inert = true; });
   const titles = {
+    artist: ['ARTIST', '歌手'],
     library: ["MUSIC LIBRARY", "本地音乐库"],
     search: ["FIND MUSIC", "搜索专辑与歌曲"],
     settings: ["SYSTEM SETTINGS", "设置"],
@@ -2598,7 +2659,8 @@ function openPanel(next: Panel) {
   };
   const settingsWindow = next === "settings" || next === "library";
   if (next === 'library') settingsCategory = 'local';
-  $("#music-panel-root").innerHTML =
+  $("#music-panel-root").innerHTML = next === 'artist' ?
+    `<div class="music-panel-scrim artist-scrim" data-action="dismiss-panel"><section class="music-panel" role="region" aria-labelledby="music-panel-title"><button class="artist-back" data-action="close-panel">← 返回</button><div id="panel-body"></div></section></div>` :
     `<div class="music-panel-scrim ${settingsWindow ? 'settings-scrim' : ''}" data-action="dismiss-panel"><section class="music-panel ${settingsWindow ? 'settings-window' : ''}" role="dialog" aria-modal="true" aria-labelledby="music-panel-title"><div class="panel-heading"><div><small>${titles[next][0]}</small><h2 id="music-panel-title">${settingsWindow ? '设置' : titles[next][1]}</h2></div><button data-action="close-panel" aria-label="${settingsWindow ? '关闭设置' : '关闭'}">×</button></div>${settingsWindow ? settingsNavigation() : ''}<div id="panel-body"></div></section></div>`;
   for (const node of [
     $("#music-browse"),
@@ -2606,13 +2668,18 @@ function openPanel(next: Panel) {
     $(".music-header"),
     $("#three-scene"),
   ])
-    node.inert = true;
+    node.inert = next !== 'artist' || !node.matches('.music-header');
   const scrim = $(".music-panel-scrim");
   scrim.hidden = true;
-  panelTransition = new SurfaceTransition(scrim, settingsWindow ? undefined : $(".music-panel"));
+  panelTransition = next === 'artist' ? new SurfaceTransition(scrim, $(".music-panel"), 320, 180, "right")
+    : new SurfaceTransition(scrim, settingsWindow ? undefined : $(".music-panel"));
   panelTransition.show(preferences.reduced);
   effects.play("page-open");
   if (next === "library") { renderLibraryPanel(); selectSettingsCategory($("#music-panel-root"), "local"); }
+  if (next === 'artist') {
+    artistPage?.mount($('#panel-body'), playerState.currentTrack?.id || '', time, playArtistTrack);
+    $('.artist-back').focus({preventScroll:true});
+  }
   if (next === "search") renderSearchPanel();
   if (next === "settings") renderSettingsPanel();
   if (next === 'playlists') renderPlaylistsPanel();
@@ -2931,6 +2998,16 @@ document.addEventListener("click", (e) => {
     "button, [data-action]",
   );
   if (!target) return;
+  if (target.dataset.artist) {
+    openArtist({type:'artist', name:target.dataset.artist, id:target.dataset.artistId || undefined,
+      provider:currentAlbum()?.tracks[0]?.onlineSource?.provider});
+    return;
+  }
+  if (target.dataset.action === 'artist-source') {
+    const track = currentAlbum()?.tracks[0], origin = track?.queueEntry?.origin ?? track?.queueOrigin;
+    if (origin?.type === 'artist') openArtist(origin);
+    return;
+  }
   if (target.dataset.loginProvider) {
     const provider = target.dataset.loginProvider as MusicProvider;
     if (provider === 'netease' || provider === 'qq') {
@@ -3584,7 +3661,7 @@ document.addEventListener('keyup', event => playbackShortcuts.keyup(event));
 window.addEventListener('blur', () => playbackShortcuts.cancel());
 document.addEventListener('visibilitychange', () => { if (document.hidden) playbackShortcuts.cancel(); });
 // Capture before native button activation and song-bar arrow handling.
-document.addEventListener('keydown', event => { if (!soundPage.open) playbackShortcuts.keydown(event); }, { capture: true });
+document.addEventListener('keydown', event => { if (!soundPage.open && panel !== 'artist') playbackShortcuts.keydown(event); }, { capture: true });
 
 document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented) return;
@@ -3601,7 +3678,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (panel) {
-    if (e.key === "Tab") {
+    if (panel !== "artist" && e.key === "Tab") {
       const items = [
         ...document.querySelectorAll<HTMLElement>(
           "#music-panel-root button:not([disabled]), #music-panel-root input, #music-panel-root textarea, #music-panel-root select, #music-panel-root a",
@@ -3666,12 +3743,13 @@ let frameCount = 0, frameHandle = 0;
 const renderScheduler = new RenderScheduler();
 for (const event of ["pointerdown", "wheel", "keydown"] as const)
   document.addEventListener(event, () => {
-    const now = performance.now(); renderScheduler.wake(now);
+    const now = performance.now(); if (!panel) renderScheduler.wake(now);
     if (unfocused && !soundPage.open) wakeRenderer();
+    if (panel) return;
     if (event === "wheel") scene?.noteWheelInteraction(now); else scene?.noteUserInteraction(now);
   }, { passive: true, capture: event === "wheel" });
 document.addEventListener("pointermove", event => {
-  if (event.buttons) { const now = performance.now(); renderScheduler.wake(now); scene?.noteUserInteraction(now); }
+  if (!panel && event.buttons) { const now = performance.now(); renderScheduler.wake(now); scene?.noteUserInteraction(now); }
 }, { passive: true });
 const frameTiming = new MusicFrameTiming();
 const startup = new MusicStartup();
@@ -3687,6 +3765,7 @@ function wakeRenderer() {
 function focusChanged(focused: boolean) {
   if (unfocused === !focused) return;
   unfocused = !focused;
+  if (focused) renderScheduler.reset();
   visualizer.setBackground(unfocused);
   songView.setLowPower(unfocused);
   wakeRenderer();
@@ -3713,7 +3792,15 @@ function frame(ms: number) {
     if (lastFrame === undefined) lastFrame = ms;
     textMotionTime += textDt * (preferences.reduced ? 1 : getMusicMotionSpeed());
     const opening = boot?.update(ms / 1000);
-    if (!viewer?.isOpen && opening?.renderScene !== false) scene.update(ms / 1000, opening?.cinema);
+    if (!viewer?.isOpen && opening?.renderScene !== false) {
+      const moving = !!opening?.cinema || boot?.active || scene.musicRenderTransitioning ||
+        libraryRebuilding || presentation.pendingSelection != null || !['archive','detail'].includes(presentation.phase);
+      const still = preferences.reduced || presentation.phase === 'detail' || overview;
+      const idleHz = panel ? 4 : still ? (unfocused ? 2 : 6) : (unfocused ? 8 : 30);
+      if (!useRenderScheduler || renderScheduler.shouldDrawScene(ms, !!moving, idleHz)) {
+        scene.update(ms / 1000, opening?.cinema);
+      }
+    }
     updateOverview();
     if (overviewRevealPending && !overview && !boot?.active &&
       scene.musicOverviewProgress < .02 && scene.musicArchiveReady) {
@@ -3778,7 +3865,7 @@ function frame(ms: number) {
     resetFrameTiming();
   }
   if (unfocused && !boot?.active && !scene?.musicRenderTransitioning && !viewer?.isOpen) {
-    backgroundTimer = setTimeout(wakeRenderer, playerState.playing ? 48 : 110);
+    backgroundTimer = setTimeout(wakeRenderer, playerState.playing ? 105 : 150);
   } else frameHandle = requestAnimationFrame(frame);
 }
 function resetFrameTiming() {
@@ -3844,6 +3931,7 @@ function disposePage() {
   songView.dispose(); disposePlatformLogin();
   visualizer.dispose();
   playlistSongBars.destroy();
+  artistPage?.unmount(); artistQueue?.unmount(); creditMotion?.cancel();
   onlineSearch.dispose(); playbackVisualGeneration++;
   suspendPage();
   clearTimeout(toastTimer);

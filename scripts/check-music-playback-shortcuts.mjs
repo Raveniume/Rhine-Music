@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import {MusicPlaybackShortcuts} from '../src/music-playback-shortcuts.ts';
 import {defaultKeybindings,normalizeKeybindings,swappedKeybindings,keybindingConflict} from '../src/music-keybindings.ts';
 import {FRAME_LIMITS,normalizeFrameLimit,RenderScheduler} from '../src/render-scheduler.ts';
+test('a parked camera reuses frames until input or a transition', () => {
+  const s = new RenderScheduler();
+  assert.ok(s.shouldDrawScene(0,false,2));
+  assert.ok(s.shouldDrawScene(899,false,2));
+  assert.equal(s.shouldDrawScene(901,false,2),false);
+  assert.ok(s.shouldDrawScene(1399,false,2));
+  s.wake(1400);
+  assert.ok(s.shouldDrawScene(1401,false,2));
+  assert.ok(s.shouldDrawScene(2420,true,2));
+  assert.ok(s.shouldDrawScene(2421,false,2));
+  s.reset();
+  assert.ok(s.shouldDrawScene(2422,false,2));
+});
 function fixture(t) {
   const previousNow=Object.getOwnPropertyDescriptor(performance,'now'),oldSet=globalThis.setTimeout,oldClear=globalThis.clearTimeout;
   let now=0,id=0;const timers=new Map(),calls=[];
@@ -42,7 +55,7 @@ test('blur/disposal cancels boost and pending navigation; editing targets are un
 });
 
 test('space consumes focused button activation, while typing and IME remain untouched',t=>{
-  const f=fixture(t),button={closest:selector=>selector.includes('button')?{}:null};
+  const f=fixture(t),button={closest:selector=>selector.split(',').some(part=>/^button\b/.test(part.trim()))?{}:null};
   assert.equal(f.down(' ',{target:button}).prevented,true);assert.deepEqual(f.calls,['toggle']);
   assert.equal(f.down(' ',{isComposing:true}).prevented,undefined);
   assert.equal(f.down(' ',{target:{closest:selector=>selector.includes('input')?{}:null}}).prevented,undefined);

@@ -178,6 +178,8 @@ export async function createMusicServer({
         const body = await bodyJson(request)
         return json(response, 200, await online.setFavorite(body.trackId ?? body.id, body.favorite))
       }
+      const artistSongs = /^\/api\/online\/netease\/artists\/([1-9]\d{0,15})\/songs$/.exec(route)
+      if (artistSongs && request.method === 'GET') return json(response, 200, await online.artistSongs(artistSongs[1], Number(url.searchParams.get('offset') || 0)))
       const playlistTracks = /^\/api\/online\/netease\/playlists\/([1-9]\d{0,15})\/tracks$/.exec(route)
       if (playlistTracks && request.method === 'GET') return json(response, 200, await online.playlistTracks(playlistTracks[1], Number(url.searchParams.get('offset') || 0)))
       const songInfo = /^\/api\/online\/netease\/songs\/([1-9]\d{0,15})\/info$/.exec(route)

@@ -23,6 +23,7 @@ export function platformTrack(provider, item) {
     artist: (Array.isArray(singers) ? singers : []).map(person => clean(person.name)).filter(Boolean).join(' / ') || '未知歌手',
     duration: Math.max(0, Number(song.interval) || 0), format: '在线音频', browserPlayable: true, audioUrl: '', relativePath: '', localDecodable: false,
     onlineSource: { provider, id, albumTitle: clean(album.title || album.name || song.albumname), albumId: String(albumMid || ''),
+      artists: (Array.isArray(singers) ? singers : []).map(person => ({ name: clean(person.name) })).filter(person => person.name),
       ...(typeof mediaId === 'string' && /^[A-Za-z0-9]{8,32}$/.test(mediaId) ? { mediaId } : {}),
       coverUrl: typeof albumMid === 'string' && /^[A-Za-z0-9]{8,32}$/.test(albumMid) ? platformCover('qq', `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumMid}.jpg`) : undefined,
       pageUrl: `https://y.qq.com/n/ryqq/songDetail/${id}`, fee: song.pay?.pay_play ? 1 : 0 } };

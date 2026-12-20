@@ -27,6 +27,7 @@ export interface MusicTrack {
     provider: import('./music-platform').MusicProvider;
     id: string;
     albumTitle: string;
+    artists?: { name: string; id?: string }[];
     coverUrl?: string;
     pageUrl: string;
     fee: number;

@@ -2542,3 +2542,24 @@ html[data-music-theme="night"], html[data-music-theme="night"] #viewport { backg
 .taskbar-lyrics-toggle[aria-pressed="true"] { color:var(--accent); background:transparent; }
 .music-topnav .taskbar-lyrics-toggle { width:32px; min-width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; }
 .taskbar-lyrics-toggle:focus-visible { outline:1px solid var(--accent); outline-offset:3px; }
+
+/* Enter once per surface. Results are replaced on page changes. Virtual rows
+   never replay the transition when they are recycled during a scroll. */
+.music-app:not(.reduce-motion) :is(
+  .settings-page:not([hidden]), #song-info:not([hidden]), #song-together-view:not([hidden]),
+  #song-lyric-view:not([hidden]), .online-search-results > .online-song, #album-results,
+  .dedicated-login, .artist-tracks:not(:has(>p)), .playlist-manager[open],
+  .together-exit-dialog[open], .playlist-manager-body:has(.playlist-edit-heading),
+  .playlist-manager-body:has(.playlist-manager-choices)
+),
+body:has(.music-app:not(.reduce-motion)) :is(.update-confirm-dialog, .desktop-close-dialog) {
+  animation: music-content-enter calc(220ms * var(--music-motion-scale,1)) cubic-bezier(.2,.8,.2,1) backwards;
+}
+.music-app:not(.reduce-motion) :is(.playlist-manager,.together-exit-dialog)[open]::backdrop {
+  animation: music-shade-enter calc(180ms * var(--music-motion-scale,1)) ease-out;
+}
+@keyframes music-content-enter {
+  from { opacity:0; transform:translateY(9px); }
+  to { opacity:1; transform:none; }
+}
+@keyframes music-shade-enter { from { opacity: 0; } }

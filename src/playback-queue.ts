@@ -1,6 +1,7 @@
 import type { MusicTrack } from './music-types';
 
 export type PlaybackOrigin =
+  | { type: 'artist'; name: string; id?: string; provider?: import('./music-platform').MusicProvider }
   | { type: 'playlist'; id: string; name: string; position: number; provider: import('./music-platform').MusicProvider }
   | { type: 'search'; name: string; offset?: number; provider: import('./music-platform').MusicProvider }
   | { type: 'album'; id: string; name: string };

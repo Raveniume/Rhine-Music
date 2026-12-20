@@ -11,6 +11,25 @@ const require = createRequire(import.meta.url);
 const { eapiReqDecrypt } = require('NeteaseCloudMusicApi/util/crypto.js');
 const song = { id: 123, name: '中文歌曲 <测试>', ar: [{ name: '歌手' }], al: { id: 45, name: '专辑', picUrl: 'https://p1.music.126.net/cover.jpg' }, dt: 240000, fee: 1 };
 
+test('artist songs retain individual credits and enforce page boundaries', async () => {
+  const calls = [];
+  const online = new NeteaseOnline({ sessionStore: { load: async () => undefined }, call: async (method, params) => {
+    calls.push(method);
+    assert.equal(params.id,'101');
+    assert.equal(params.offset,40);
+    assert.equal(params.limit,40);
+    return { body: { code:200, songs:[{...song, ar:[{name:'歌手甲',id:101},{name:'歌手乙',id:102}]}], total:41, more:false } };
+  } });
+  for (const [id,offset] of [['101',-40],['0',0],['101',10],['1/2',0],['101',100040]]) {
+    await assert.rejects(online.artistSongs(id,offset),{status:400});
+  }
+  const page = await online.artistSongs('101',40);
+  assert.equal(page.total,41);
+  assert.equal(page.hasMore,false);
+  assert.deepEqual(page.tracks[0].onlineSource.artists,[{name:'歌手甲',id:'101'},{name:'歌手乙',id:'102'}]);
+  assert.deepEqual(calls,['artistSongs']);
+});
+
 test('large NetEase playlists request only a few embedded tracks while retaining every track ID', async () => {
   const previousFetch = globalThis.fetch;
   const trackIds = Array.from({ length: 943 }, (_, index) => ({ id: index + 1 }));

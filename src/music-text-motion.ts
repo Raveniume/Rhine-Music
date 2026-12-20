@@ -15,7 +15,6 @@ type SelectionText = {
   genre: string;
   genreName: string;
   format: string;
-  artist: string;
   meta: string;
 };
 
@@ -104,7 +103,7 @@ export function setupMusicTextMotion(root: HTMLElement) {
     });
   const wrappingText = (id: string) => {
     // Auxiliary metadata keeps its native block width. Reels only own the
-    // inner single-line span; longer artist lists retain ordinary line wraps.
+    // inner single-line span; longer values retain ordinary line wraps.
     const element = root.querySelector<HTMLElement>(`#${id}`)!;
     const reel = document.createElement("span");
     const plain = document.createElement("span");
@@ -206,7 +205,6 @@ export function setupMusicTextMotion(root: HTMLElement) {
     genre: text("selection-genre"),
     genreName: text("genre-name"),
     format: text("selection-format"),
-    artist: wrappingText("selection-artist"),
     meta: wrappingText("selection-meta"),
   };
   const controllers = [...Object.values(numbers), ...Object.values(texts)];

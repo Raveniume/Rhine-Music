@@ -39,11 +39,14 @@ function neteaseCoverUrl(value) {
 export function neteaseTrack(song) {
   if (!/^[1-9]\d{0,15}$/.test(String(song?.id)) || !clean(song.name)) return undefined;
   const id = String(song.id), album = song.al || song.album || {}, names = song.ar || song.artists || [];
+  const artists = (Array.isArray(names) ? names : []).map(item => ({
+    name: clean(item?.name), id: /^[1-9]\d{0,15}$/.test(String(item?.id)) ? String(item.id) : undefined,
+  })).filter(item => item.name);
   return { id: `netease-${id}`, albumId: `netease-album-${album.id || id}`, title: clean(song.name),
-    artist: (Array.isArray(names) ? names : []).map(item => clean(item.name)).filter(Boolean).join(' / ') || '未知歌手',
+    artist: artists.map(item => item.name).join(' / ') || '未知歌手',
     duration: Math.max(0, Number(song.dt || song.duration) / 1000 || 0), format: '在线音频',
     browserPlayable: true, localDecodable: false, audioUrl: '', relativePath: '',
-    onlineSource: { provider: 'netease', id, albumTitle: clean(album.name), coverUrl: neteaseCoverUrl(album.picUrl),
+    onlineSource: { provider: 'netease', id, artists, albumTitle: clean(album.name), coverUrl: neteaseCoverUrl(album.picUrl),
       pageUrl: `https://music.163.com/#/song?id=${id}`, fee: Number(song.fee) || 0,
       albumId: /^[1-9]\d{0,15}$/.test(String(album.id)) ? String(album.id) : undefined,
       publishTime: Number(song.publishTime) > 0 && Number(song.publishTime) < 8640000000000000 ? Number(song.publishTime) : undefined,
@@ -70,6 +73,7 @@ export async function sdkCall(method, params, signal) {
     likedSongs: require('NeteaseCloudMusicApi/module/likelist.js'),
     like: require('NeteaseCloudMusicApi/module/like.js'),
     playlistDetail: require('NeteaseCloudMusicApi/module/playlist_detail.js'),
+    artistSongs: require('NeteaseCloudMusicApi/module/artist_songs.js'),
     playlistCreate: require('NeteaseCloudMusicApi/module/playlist_create.js'),
     playlistRename: require('NeteaseCloudMusicApi/module/playlist_name_update.js'),
     playlistDelete: require('NeteaseCloudMusicApi/module/playlist_delete.js'),
@@ -193,6 +197,19 @@ export class NeteaseOnline {
       return value;
     })().finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, operation); return operation;
+  }
+  async artistSongs(value, offset = 0) {
+    const id = String(value), limit = 40;
+    if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(offset) || offset < 0 || offset > 100000 || offset % limit)
+      throw error('无效的歌手或歌曲位置。', 400);
+    await this.auth.ready;
+    const epoch = this.auth.epoch;
+    const body = await this.request('artistSongs', { id, order: 'hot', limit, offset });
+    if (epoch !== this.auth.epoch) throw error('登录状态已改变，请重新打开歌手。', 409);
+    if (!Array.isArray(body.songs)) throw error('无法读取歌手歌曲。');
+    const tracks = body.songs.slice(0, limit).map(neteaseTrack).filter(Boolean);
+    return { tracks, offset, limit, total: Math.max(0, Number(body.total) || 0),
+      hasMore: body.more === true && body.songs.length > 0 };
   }
   async prepare(value) {
     const id = songId(value);

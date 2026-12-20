@@ -9,8 +9,18 @@ export function normalizeFrameLimit(value: unknown): FrameLimit {
 export class RenderScheduler {
   private previous: number | undefined;
   private activeUntil = 0;
-  wake(now: number) { this.activeUntil = Math.max(this.activeUntil, now + 5000); }
-  reset() { this.previous = undefined; }
+  wake(now: number) { this.activeUntil = Math.max(this.activeUntil, now + 5000); this.settleUntil = now + 900; }
+  private lastDraw = -Infinity;
+  private settleUntil = 0;
+  reset() { this.previous = undefined; this.lastDraw = -Infinity; this.settleUntil = 0; }
+  // Lyrics and UI keep their own clocks. Reuse the last WebGL frame when
+  // the camera is parked, allowing springs and late textures to settle first.
+  shouldDrawScene(now: number, moving: boolean, idleHz: number) {
+    if (moving || this.lastDraw === -Infinity) this.settleUntil = now + 900;
+    if (now >= this.settleUntil && now - this.lastDraw < 1000 / idleHz - .5) return false;
+    this.lastDraw = now;
+    return true;
+  }
   shouldRender(now: number, transitioning: boolean, enabled: boolean, limit?: FrameLimit) {
     if (!enabled || limit === 0) { this.previous = now; return true; }
     // Explicit user choice also applies while idle; legacy callers keep 30/60.
