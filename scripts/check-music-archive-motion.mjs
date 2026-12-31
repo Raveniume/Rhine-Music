@@ -241,7 +241,7 @@ function navigationFixture(mode = 'filled', reduced = false, speed = 1) {
   sceneHost.musicArchiveMotion.observe(springs(), goals(), rates);
   const api = new Function('records', 'archiveColumns', 'columnFiles', 'fileLocation', 'fileAtCell', 'nearestOccurrence', 'wrap', 'scene', 'AlbumPresentation', 'arrayMode', transpile(`
     let selected = 0, libraryRebuilding = false, libraryIntent;
-    const ready = true, boot = { active: false };
+    const ready = true, boot = { active: false }, soundPage = { open: false }, unfocused = false;
     const preferences = { rememberColumnPosition: true, arrayMode, modelLooping: true };
     const modelPosition = (index, count) => wrap(index, count);
     const columnMemory = new Map(archiveColumns.map((name, lane) => [name, records[columnFiles(lane)[0]].id]));

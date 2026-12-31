@@ -582,6 +582,7 @@ export class ArchiveScene {
   /** Call after setMusicAlbums; reuse the allocated display pool and cover atlas. */
   async refreshLibrary(selectedIndex = 0, preserveCovers = false, preservePlaybackPose = false) {
     if (!this.loaded || !this.covers) return;
+    this.sceneDirty = true;
     this.musicColumnCounts = archiveColumns.map((_, lane) => columnFiles(lane).length);
     if (preserveCovers && preservePlaybackPose) {
       const location = fileLocation(selectedIndex);
@@ -670,6 +671,7 @@ export class ArchiveScene {
   }
 
   setTheme(theme: "day" | "night" | "dusk", animate = false) {
+    this.sceneDirty = true;
     if (theme !== this.theme) this.returningPool.invalidate(group => this.appearance.dispose(group));
     this.theme = theme;
     // A new request samples the currently rendered colors/intensities. It
@@ -811,6 +813,7 @@ export class ArchiveScene {
     };
   }
   setMode(mode: "hidden" | "archive" | "detail") {
+    this.sceneDirty = true;
     if (mode === 'hidden') this.musicIntroAnimating = false;
     if (mode !== "archive") this.musicOverview.active = false;
     if (mode === "hidden") this.musicOverview.reset();
@@ -849,6 +852,7 @@ export class ArchiveScene {
     } else this.returnY = null;
   }
   setReduced(value: boolean) {
+    this.sceneDirty = true;
     this.reduced = value;
     if (value && this.themeTransition) {
       this.themeTransition.finish();
@@ -1068,6 +1072,7 @@ export class ArchiveScene {
     }
   }
   setGlassOcclusion(mode: GlassOcclusionMode) {
+    this.sceneDirty = true;
     this.glassVisibility?.setMode(mode);
   }
   setQuality(value: RenderQuality | boolean) {
@@ -1181,6 +1186,7 @@ export class ArchiveScene {
   }
   select(index: number, navigation?: ArchiveNavigation) {
     if (!records[index]) return;
+    this.sceneDirty = true;
     // Browsing can resume before the return camera is fully settled. A new
     // browsing selection must not inherit the previous detail box's lift mode.
     if (musicLibrary && !this.musicPresentation.placed) this.musicNavigationLift = false;
@@ -1349,6 +1355,7 @@ export class ArchiveScene {
   }
 
   resize() {
+    this.sceneDirty = true;
     if (this.disposed || this.buffersReleased) return;
     const w = this.container.clientWidth,
       h = this.container.clientHeight;
@@ -1398,6 +1405,7 @@ export class ArchiveScene {
       depthOfField: this.bokeh.enabled ? this.quality.depthOfField : 0,
     });
   }
+  private hoverFrame = 0;
   private bindPointer() {
     const canvas = this.renderer.domElement;
     let startX = 0,
@@ -1423,11 +1431,10 @@ export class ArchiveScene {
     canvas.addEventListener("pointermove", (e) => {
       if (activePointer !== null && e.pointerId !== activePointer) return;
       if (cancelled) return;
-      const r = canvas.getBoundingClientRect();
-      if (e.pointerType === "mouse") this.pointer.set(
-        (e.clientX - r.left) / r.width - 0.5,
-        (e.clientY - r.top) / r.height - 0.5,
-      );
+      if (e.pointerType === "mouse") {
+        const r = canvas.getBoundingClientRect();
+        this.pointer.set((e.clientX - r.left) / r.width - 0.5, (e.clientY - r.top) / r.height - 0.5);
+      }
       if (this.dragging) {
         if (!this.canInspect) {
           this.dragging = false;
@@ -1441,12 +1448,15 @@ export class ArchiveScene {
         previousX = e.clientX;
         return;
       }
-      if (e.pointerType !== "mouse") return;
-      if (this.reveal < 0.8 || this.detail > 0.2 || !this.loaded || !records.length) return;
-      this.cursor.set(
-        ((e.clientX - r.left) / r.width) * 2 - 1,
-        (-(e.clientY - r.top) / r.height) * 2 + 1,
-      );
+      if (e.pointerType !== "mouse" || this.hoverFrame || this.detail > .2) return;
+      // High-polling mice can deliver several moves per displayed frame.
+      // Hover needs only the latest position. Click and drag stay synchronous.
+      this.hoverFrame = requestAnimationFrame(hover);
+    });
+    const hover = () => {
+      this.hoverFrame = 0;
+      if (this.dragging || this.reveal < 0.8 || this.detail > 0.2 || !this.loaded || !records.length) return;
+      this.cursor.set(this.pointer.x * 2, -this.pointer.y * 2);
       this.raycaster.setFromCamera(this.cursor, this.camera);
       const hit = this.raycaster.intersectObjects(
         [this.instanceBudget?.enabled ? this.arrayPicking! : this.instances[0], this.model],
@@ -1460,7 +1470,7 @@ export class ArchiveScene {
             : fileAtSlot(this.selectedSlot)
           : null,
       );
-    });
+    };
     canvas.addEventListener("pointerup", (e) => {
       pointers.delete(e.pointerId);
       if (e.pointerId !== activePointer) return;
@@ -1509,6 +1519,8 @@ export class ArchiveScene {
       if (e.pointerId === activePointer) { activePointer = null; this.dragging = false; }
     });
     canvas.addEventListener("pointerleave", () => {
+      cancelAnimationFrame(this.hoverFrame);
+      this.hoverFrame = 0;
       this.pointer.set(0, 0);
       this.onHover?.(null);
     });
@@ -1604,7 +1616,12 @@ export class ArchiveScene {
     if (this.renderer.shadowMap.needsUpdate) budget.prepareShadows();
   }
 
-  resetMotionClock(time: number) { this.last = time; }
+  // While a static frame stays on screen, keep input timestamps current.
+  // A new song or drag should not consume the time spent waiting as motion.
+  resetMotionClock(time: number) { this.last = this.clock = time; }
+
+  private sceneDirty = true;
+  get needsMusicRedraw() { return this.sceneDirty || !!this.covers?.hasNewArtwork; }
 
   update(
     time: number,
@@ -1612,6 +1629,10 @@ export class ArchiveScene {
     render = true,
   ) {
     if (this.disposed) return;
+    if (render) {
+      this.sceneDirty = false;
+      this.covers?.beginArtworkFrame();
+    }
     this.musicIntroAnimating = Boolean(cinematic?.musicIntro);
     const elapsed = Math.max(0, time - this.last || 0.016);
     // Music springs have analytic solutions and placement uses a polynomial
@@ -2454,6 +2475,7 @@ export class ArchiveScene {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    cancelAnimationFrame(this.hoverFrame);
     this.loaded = false;
     this.returningPool.invalidate(group => this.appearance.dispose(group));
     this.covers?.dispose();

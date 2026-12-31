@@ -4,6 +4,8 @@ export class MusicPlaylistList {
   private start = -1;
   private end = -1;
   private revision = -1;
+  private count = -1;
+  private rows = new Map<number, { element: HTMLDivElement; html: string }>();
   private resize: ResizeObserver;
   private readonly rowHeight = 52;
   constructor(private scroller: HTMLElement, private list: HTMLElement,
@@ -18,21 +20,58 @@ export class MusicPlaylistList {
   private schedule = () => { if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(); }); };
   render() {
     const count = this.options.count();
-    this.list.style.height = `${count * this.rowHeight}px`;
+    if (count !== this.count) {
+      this.list.style.height = `${count * this.rowHeight}px`;
+      this.count = count;
+    }
     const top = this.list.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top;
     const first = Math.max(0, Math.floor(-top / this.rowHeight) - 4);
     const start = Math.min(first, Math.max(0, count - 1));
     const end = Math.min(count, start + Math.ceil(this.scroller.clientHeight / this.rowHeight) + 9);
     const revision = this.options.revision();
     if (start !== this.start || end !== this.end || revision !== this.revision) {
+      // Keep overlapping buttons and decoded artwork in place. A page arriving
+      // may change placeholders but must not destroy focus on an unchanged row.
+      let changed = false;
+      if (!count) {
+        this.list.innerHTML = '<p>这个歌单还没有歌曲。</p>';
+        this.rows.clear();
+        changed = true;
+      } else {
+        if (!this.rows.size) this.list.replaceChildren();
+        for (const [index, row] of this.rows) {
+          if (index >= start && index < end) continue;
+          row.element.remove();
+          this.rows.delete(index);
+          changed = true;
+        }
+        // Insert backwards to keep DOM and keyboard order identical on scroll up.
+        let before: HTMLDivElement | null = null;
+        for (let index = end - 1; index >= start; index--) {
+          let row = this.rows.get(index);
+          if (!row) {
+            const element = document.createElement('div');
+            element.className = 'playlist-continuous-row';
+            element.style.top = `${index * this.rowHeight}px`;
+            row = { element, html: this.options.row(index) };
+            element.innerHTML = row.html;
+            this.list.insertBefore(element, before);
+            this.rows.set(index, row);
+            changed = true;
+          } else if (revision !== this.revision) {
+            const html = this.options.row(index);
+            if (row.html !== html) {
+              row.element.innerHTML = row.html = html;
+              changed = true;
+            }
+          }
+          before = row.element;
+        }
+      }
       this.start = start; this.end = end; this.revision = revision;
-      this.list.innerHTML = count ? Array.from({length: end - start}, (_, i) => {
-        const position = start + i;
-        return `<div class="playlist-continuous-row" style="top:${position * this.rowHeight}px">${this.options.row(position)}</div>`;
-      }).join('') : '<p>这个歌单还没有歌曲。</p>';
-      this.options.changed();
+      if (changed) this.options.changed();
       if (end > start) this.options.load(start, end - 1);
     }
   }
-  destroy() { cancelAnimationFrame(this.frame); this.resize.disconnect(); this.scroller.removeEventListener('scroll', this.schedule); }
+  destroy() { cancelAnimationFrame(this.frame); this.resize.disconnect(); this.scroller.removeEventListener('scroll', this.schedule); this.rows.clear(); }
 }

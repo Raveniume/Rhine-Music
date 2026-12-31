@@ -3742,14 +3742,18 @@ let frameCount = 0, frameHandle = 0;
 
 const renderScheduler = new RenderScheduler();
 for (const event of ["pointerdown", "wheel", "keydown"] as const)
-  document.addEventListener(event, () => {
-    const now = performance.now(); if (!panel) renderScheduler.wake(now);
-    if (unfocused && !soundPage.open) wakeRenderer();
-    if (panel) return;
+  document.addEventListener(event, input => {
+    // The lyrics, seek bar and playlist scroll independently of the model.
+    if (panel || soundPage.open || (presentation.phase === 'detail' && !$('#three-scene').contains(input.target as Node))) return;
+    const now = performance.now();
+    renderScheduler.wake(now);
+    if (unfocused) wakeRenderer();
     if (event === "wheel") scene?.noteWheelInteraction(now); else scene?.noteUserInteraction(now);
   }, { passive: true, capture: event === "wheel" });
 document.addEventListener("pointermove", event => {
-  if (!panel && event.buttons) { const now = performance.now(); renderScheduler.wake(now); scene?.noteUserInteraction(now); }
+  if (!panel && event.buttons && $('#three-scene').contains(event.target as Node)) {
+    const now = performance.now(); renderScheduler.wake(now); scene?.noteUserInteraction(now);
+  }
 }, { passive: true });
 const frameTiming = new MusicFrameTiming();
 const startup = new MusicStartup();
@@ -3795,10 +3799,12 @@ function frame(ms: number) {
     if (!viewer?.isOpen && opening?.renderScene !== false) {
       const moving = !!opening?.cinema || boot?.active || scene.musicRenderTransitioning ||
         libraryRebuilding || presentation.pendingSelection != null || !['archive','detail'].includes(presentation.phase);
-      const still = preferences.reduced || presentation.phase === 'detail' || overview;
-      const idleHz = panel ? 4 : still ? (unfocused ? 2 : 6) : (unfocused ? 8 : 30);
-      if (!useRenderScheduler || renderScheduler.shouldDrawScene(ms, !!moving, idleHz)) {
+      const parked = presentation.phase === 'detail' || preferences.reduced;
+      const idleHz = parked ? (unfocused ? .5 : 1) : panel ? 4 : overview ? (unfocused ? 2 : 6) : (unfocused ? 8 : 30);
+      if (!useRenderScheduler || renderScheduler.shouldDrawScene(ms, !!moving || scene.needsMusicRedraw, idleHz)) {
         scene.update(ms / 1000, opening?.cinema);
+      } else if (parked) {
+        scene.resetMotionClock(ms / 1000);
       }
     }
     updateOverview();

@@ -221,6 +221,15 @@ async function checkArtist() {
   await credits.first().click();
   await open.waitFor();
   assert.equal(await open.locator('h2').innerText(),'测试歌手');
+  const retained = await page.locator('[data-artist-index="9"]').elementHandle();
+  await retained.focus();
+  await scroller.evaluate(el=>el.scrollTop=52*7);
+  await page.locator('[data-artist-index="0"]').waitFor({state:'detached'});
+  assert.ok(await retained.evaluate(el=>el.isConnected && document.activeElement===el),'Scrolling keeps overlapping artist buttons and their focus');
+  await scroller.evaluate(el=>el.scrollTop=0);
+  await page.locator('[data-artist-index="0"]').waitFor({state:'attached'});
+  const order = await rows.evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.artistIndex)));
+  assert.deepEqual(order,order.map((_,i)=>i),'Reversing scroll keeps keyboard order');
   await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
   await page.locator('[data-artist-index="40"]').waitFor({state:'attached'});
   assert.ok(await rows.count()<35);

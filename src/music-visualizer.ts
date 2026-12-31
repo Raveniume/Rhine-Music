@@ -75,7 +75,9 @@ export class MusicVisualizer {
       if(entries.some(entry=>{
         if(entry.target===this.canvas)return false;
         const node=entry.target instanceof Element?entry.target:entry.target.parentElement;
-        return node===stage || !!node?.closest('#song-view,#mini-playback-below,#album-detail-content,#music-detail,#music-panel-root');
+        // Only the playback containers can move/hide the canvas. Ignore text,
+        // lyric and list mutations below them, including recycled song rows.
+        return node===stage || !!node?.matches('#song-view,#mini-playback-below,#album-detail-content,#music-detail,#music-panel-root,#song-lyric-view,.playback-seek');
       }))this.refresh();
     });
     this.mutations.observe(stage,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-song','data-lyrics-active','data-theme']});

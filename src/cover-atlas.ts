@@ -44,6 +44,9 @@ export class CoverAtlas {
   private readonly activeJobs = new Set<DecodeJob>();
   // These indices address image tiles, independently of logical model slots.
   private readonly dirtySlots = new Set<number>();
+  private artworkChanged = false;
+  get hasNewArtwork() { return this.artworkChanged; }
+  beginArtworkFrame() { this.artworkChanged = false; }
   private readonly coverReady: THREE.InstancedBufferAttribute;
   private readonly sourceReady: Float32Array;
   private readonly sourceTiles: Float32Array;
@@ -491,6 +494,7 @@ export class CoverAtlas {
     void this.loadImage(url).then(loaded => {
       if (this.disposed || generation !== this.generation || this.residents.get(entry.key) !== entry) return;
       if (!loaded) { entry.loading = false; entry.failed = true; return; }
+      this.artworkChanged = true;
       const paint = this.residentPaintJob(entry, record, url, generation);
       if (this.frameBudget) this.pendingPaints.set(entry.tile, paint);
       else paint();
@@ -662,6 +666,7 @@ export class CoverAtlas {
     (mesh.material as THREE.MeshLambertMaterial).map = null;
   }
   private installSelectedImage(entry: SelectedCover, record: ArchiveRecord | undefined, image: DecodedCoverImage) {
+    this.artworkChanged = true;
     if(image.preparedPixels)this.selectedCache.refreshPrepared(entry,image.preparedPixels);
     else {paintCover(entry.canvas,record,image);this.selectedCache.refresh(entry);}
     entry.decodedSize=image.decodedSize;
